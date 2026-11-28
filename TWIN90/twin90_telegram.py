@@ -76,6 +76,8 @@ def format_draw(item):
     if not advance:
         lines+=["", "⚠️ Nessuna simulazione preventiva verificata per questo concorso.",
                 "Non ricostruisco una previsione dopo aver visto il risultato."]
+        lines.extend(["", "🧠 GEMELLO V2 — non verificabile per questo concorso:",
+                      "nessuna previsione preventivamente confermata via Telegram."])
         return "\n".join(lines)
     simulations=item["simulations"]
     stats=item["comparison"]
@@ -98,6 +100,9 @@ def format_draw(item):
                 lines.append(f"{mode}: {result['hits']}/20 | Base comuni: "+
                              (as_nums(result["numbers"]) if result["numbers"] else "nessuno"))
         lines.append(f"Confronti SPECIALIST LIVE confermati: {report['total']}")
+    if not item.get("gemello_v2_report"):
+        lines.extend(["", "🧠 GEMELLO V2 — non verificabile:",
+                      "previsione non confermata prima del concorso."])
     if item.get("gemello_v2_report"):
         gem=item["gemello_v2_report"]
         lines.extend(["", f"🧠 GEMELLO V2 — BASE: {gem['hits']}/20",
