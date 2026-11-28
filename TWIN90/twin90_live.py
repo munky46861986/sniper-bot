@@ -23,6 +23,7 @@ from twin90_ambata_guida import (prepare as guida_prepare, reconcile as guida_re
                                  describe as guida_describe)
 from twin90_specialists import prepare as specialist_prepare, reconcile as specialist_reconcile, describe as specialist_describe
 from twin90_gemello_v2 import prepare as gemello_prepare, reconcile as gemello_reconcile, describe as gemello_describe
+from twin90_gemello_v3 import prepare as gemello_v3_prepare, reconcile as gemello_v3_reconcile, update_after_actual as gemello_v3_learn, describe as gemello_v3_describe
 
 ROME = ZoneInfo("Europe/Rome")
 ROOT = "https://lottologia.com/10elotto5minuti"
@@ -180,6 +181,10 @@ def ingest(state,rows,model,stamp=None):
             gemello_prepare(state,now=now)
         except Exception as exc:
             state['gemello_v2_last_error']=type(exc).__name__
+        try:
+            gemello_v3_prepare(state,now=now)
+        except Exception as exc:
+            state['gemello_v3_last_error']=str(exc.__class__.__name__)
         evolutivo_prepare(state,now=now)
         return {"status":"BOOTSTRAP","latest":state["latest"],"new_draws":0,
                 "advance_checked":0,"next_preview":preview,"history_count":len(state["history"])}
@@ -205,6 +210,15 @@ def ingest(state,rows,model,stamp=None):
                 notification['gemello_v2_report']=gemello_report
         except Exception as exc:
             state['gemello_v2_last_error']=type(exc).__name__
+        # V3 scores strictly preannounced numbers; only afterwards updates
+        # its online model using the new REAL result and prior history.
+        try:
+            v3_result=gemello_v3_reconcile(state,actual,target_key)
+            if v3_result is not None:
+                notification['gemello_v3_report']=v3_result
+            gemello_v3_learn(state,actual,target_key)
+        except Exception as exc:
+            state['gemello_v3_last_error']=str(exc.__class__.__name__)
         evolutivo_notes=evolutivo_reconcile(state,actual)
         if evolutivo_notes:
             notification["ritardatari_evolutivo_results"]=evolutivo_notes
@@ -236,6 +250,10 @@ def ingest(state,rows,model,stamp=None):
         gemello_prepare(state,now=now)
     except Exception as exc:
         state['gemello_v2_last_error']=type(exc).__name__
+    try:
+        gemello_v3_prepare(state,now=now)
+    except Exception as exc:
+        state['gemello_v3_last_error']=str(exc.__class__.__name__)
     evolutivo_prepare(state,now=now)
     # Digest old messages after long outages. Keep the newest preview intact.
     pending=state.get("pending_notifications",[])
@@ -254,6 +272,7 @@ def ingest(state,rows,model,stamp=None):
             "next_preview":preview,
             "specialist_lab":specialist_describe(state),
              "gemello_v2":gemello_describe(state),
+             "gemello_v3":gemello_v3_describe(state),
             "source_gaps":state["source_gaps"],
             "advance_models":{k:{"draws":v["n"],
                                 "avg_base_overlap":round(v["base_sum"]/v["n"],3) if v["n"] else None,
