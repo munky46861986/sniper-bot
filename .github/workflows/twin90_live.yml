@@ -8,6 +8,9 @@ on:
       - 'TWIN90/twin90_advance.py'
       - 'TWIN90/twin90_specialists.py'
       - 'TWIN90/twin90_gemello_v2.py'
+      - 'TWIN90/twin90_gemello_v3.py'
+      - 'TWIN90/gemello_v3_model_2025_2026.json'
+      - 'TWIN90/test_twin90_gemello_v3.py'
       - 'TWIN90/gemello_v2_model_2025_2026.json'
       - 'TWIN90/test_twin90_gemello_v2.py'
       - 'TWIN90/twin90_evolutivo.py'
@@ -76,6 +79,7 @@ jobs:
           python -m unittest discover -s TWIN90 -p 'test_twin90_telegram.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_specialists.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_gemello_v2.py' -v
+          python -m unittest discover -s TWIN90 -p 'test_twin90_gemello_v3.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_evolutivo.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_fusion.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_multi.py' -v
