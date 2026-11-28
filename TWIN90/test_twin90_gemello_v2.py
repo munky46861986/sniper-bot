@@ -18,6 +18,7 @@ def draw(i, day="2026-11-28"):
 
 def fixture():
     history = [draw(i) for i in range(1, 81)]
+    history[-1]["time"] = "10:00"  # The real source record that precedes #081.
     key = "2026-11-28#081"
     rec = {"type": "PREVIEW", "key": key, "source_key": "2026-11-28#080",
            "due_at": "2026-11-28T10:05:00+01:00",
