@@ -46,7 +46,15 @@ def _tail(history):
     out = [history[-1]]
     for r in reversed(history[:-1]):
         if not _sequential(r, out[0]):
-            break
+            # The live data provider sometimes omits draw #288 at midnight.
+            # Use only the *observed* rows, without fabricating the missing draw.
+            try:
+                midnight_gap = (r["draw"] == 287 and out[0]["draw"] == 1
+                    and (date.fromisoformat(out[0]["day"]) - date.fromisoformat(r["day"])).days == 1)
+            except (KeyError,ValueError,TypeError):
+                midnight_gap = False
+            if not midnight_gap:
+                break
         out.insert(0, r)
         if len(out) == 288:
             break
