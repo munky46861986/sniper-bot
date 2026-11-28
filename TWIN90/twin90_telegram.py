@@ -20,6 +20,7 @@ from twin90_fusion import confirm as fusion_confirm, format_extra as fusion_extr
 from twin90_multi import confirm as multi_confirm, format_extra as multi_extra
 from twin90_cashflow import format_extra as cashflow_extra
 from twin90_ambata_guida import confirm as guida_confirm, format_extra as guida_extra
+from twin90_gemello_v2 import confirm_sent as gemello_confirm_sent
 
 
 def as_nums(vals):
@@ -51,6 +52,10 @@ def format_preview(item):
             if nums:
                 lines.append(mode+": "+as_nums(nums))
         lines.append("Modelli sperimentali indipendenti, nessuna giocata.")
+    if item.get("gemello_v2"):
+        lines.extend(["", "🧠 GEMELLO V2 — 20 NUMERI BASE (modello 2025–2026)",
+                      "BASE: "+as_nums(item["gemello_v2"]),
+                      "SHADOW: previsione sperimentale, non consiglio di gioco."])
     lines.append("")
     lines.append("Dopo il concorso confronterò SOLO questi numeri già comunicati.")
     return "\n".join(lines)
@@ -93,6 +98,11 @@ def format_draw(item):
                 lines.append(f"{mode}: {result['hits']}/20 | Base comuni: "+
                              (as_nums(result["numbers"]) if result["numbers"] else "nessuno"))
         lines.append(f"Confronti SPECIALIST LIVE confermati: {report['total']}")
+    if item.get("gemello_v2_report"):
+        gem=item["gemello_v2_report"]
+        lines.extend(["", f"🧠 GEMELLO V2 — BASE: {gem['hits']}/20",
+                      "Numeri coincidenti: "+(as_nums(gem["numbers"]) if gem["numbers"] else "nessuno"),
+                      f"Media GEMELLO preventivi verificati: {gem['mean_hits']:.3f}/20 su {gem['checked']} concorsi"])
     lines.append("Test statistico virtuale. Nessuna giocata automatica.")
     return "\n".join(lines)
 
@@ -190,6 +200,8 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
             confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("specialists"):
                 specialist_confirm_sent(state,item["key"],when=confirmed_at)
+            if item.get("gemello_v2"):
+                gemello_confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("dna_master"):
                 dna_master_confirm(state,item["key"],confirmed_at)
             if item.get("ritardatari_evolutivo"):
