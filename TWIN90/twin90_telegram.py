@@ -21,6 +21,7 @@ from twin90_multi import confirm as multi_confirm, format_extra as multi_extra
 from twin90_cashflow import format_extra as cashflow_extra
 from twin90_ambata_guida import confirm as guida_confirm, format_extra as guida_extra
 from twin90_gemello_v2 import confirm_sent as gemello_confirm_sent
+from twin90_gemello_v3 import confirm_sent as gemello_v3_confirm_sent
 
 
 def as_nums(vals):
@@ -52,6 +53,10 @@ def format_preview(item):
             if nums:
                 lines.append(mode+": "+as_nums(nums))
         lines.append("Modelli sperimentali indipendenti, nessuna giocata.")
+    if item.get("gemello_v3"):
+        lines.extend(["", "🧠 GEMELLO V3 — 20 BASE (Base/Oro/Extra/ritardi; online)",
+                      "BASE: "+as_nums(item["gemello_v3"]),
+                      "SHADOW sperimentale; nessuna giocata."])
     if item.get("gemello_v2"):
         lines.extend(["", "🧠 GEMELLO V2 — 20 NUMERI BASE (modello 2025–2026)",
                       "BASE: "+as_nums(item["gemello_v2"]),
@@ -78,6 +83,7 @@ def format_draw(item):
                 "Non ricostruisco una previsione dopo aver visto il risultato."]
         lines.extend(["", "🧠 GEMELLO V2 — non verificabile per questo concorso:",
                       "nessuna previsione preventivamente confermata via Telegram."])
+        lines.extend(["", "🧠 GEMELLO V3 — non verificabile (nessuna previsione confermata prima del concorso)."])
         return "\n".join(lines)
     simulations=item["simulations"]
     stats=item["comparison"]
@@ -100,6 +106,14 @@ def format_draw(item):
                 lines.append(f"{mode}: {result['hits']}/20 | Base comuni: "+
                              (as_nums(result["numbers"]) if result["numbers"] else "nessuno"))
         lines.append(f"Confronti SPECIALIST LIVE confermati: {report['total']}")
+    if item.get("gemello_v3_report"):
+        v3=item["gemello_v3_report"]
+        lines.extend(["", f"🧠 GEMELLO V3: {v3['hits']}/20 numeri indovinati",
+                      "Coincidenti: "+(as_nums(v3["numbers"]) if v3["numbers"] else "nessuno"),
+                      f"Media progressiva: {v3['mean_hits']:.3f}/20 su {v3['checked']} verifiche",
+                      f"Aggiornamenti modello online già acquisiti: {v3['online_draws']}"])
+    else:
+        lines.extend(["", "🧠 GEMELLO V3 — non verificabile (nessuna previsione confermata prima del concorso)."])
     if not item.get("gemello_v2_report"):
         lines.extend(["", "🧠 GEMELLO V2 — non verificabile:",
                       "previsione non confermata prima del concorso."])
@@ -207,6 +221,8 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 specialist_confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("gemello_v2"):
                 gemello_confirm_sent(state,item["key"],when=confirmed_at)
+            if item.get("gemello_v3"):
+                gemello_v3_confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("dna_master"):
                 dna_master_confirm(state,item["key"],confirmed_at)
             if item.get("ritardatari_evolutivo"):
