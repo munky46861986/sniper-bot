@@ -20,7 +20,7 @@ def fixture():
     return {"schema":1,"latest":"2026-11-28#080","history":history,
             "pending_notifications":[{"type":"PREVIEW","key":key,"due_at":due,
                                        "source_key":"2026-11-28#080",
-                                       "simulations":{"HYBRID":{},"UNIFORM":{}}}]}
+                                       "simulations":{k:{"base":history[-1]["base"],"oro1":history[-1]["oro1"],"oro2":history[-1]["oro2"],"extra":history[-1]["extra"]} for k in ("HYBRID","UNIFORM")}}]}
 
 class GemelloV3Tests(unittest.TestCase):
     def test_historical_model_has_all_feature_families(self):
