@@ -13,7 +13,8 @@ def row(day, num):
             "base":base, "oro1":base[0], "oro2":base[1], "extra":rest[:15]}
 
 def fixture():
-    history = [row("2026-11-27", i) for i in range(81,289)]
+    # Live provider sometimes misses #288: use 288 genuinely observed rows.
+    history = [row("2026-11-27", i) for i in range(80,288)]
     history += [row("2026-11-28", i) for i in range(1,81)]
     key = "2026-11-28#081"
     due = "2026-11-28T06:45:00+01:00"
