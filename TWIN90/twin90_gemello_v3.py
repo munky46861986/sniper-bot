@@ -31,13 +31,34 @@ def _root(state):
         g.setdefault(k, v)
     return g
 
-def _sequential(a, b):
-    if a["day"] == b["day"]:
-        return int(b["draw"]) == int(a["draw"]) + 1
+def _draw_clock(row):
+    """Normalize the provider's 00:00 closing draw to the following date."""
+    clock = datetime.strptime(row["day"]+" "+row["time"].replace(".", ":"), "%Y-%m-%d %H:%M")
+    if clock.hour == 0 and clock.minute == 0 and int(row["draw"]) > 1:
+        clock += timedelta(days=1)
+    return clock
+
+def _midnight_transition(a, b, minutes):
+    """A date reset must match actual clock times, not a fixed final draw ID."""
     try:
-        return ((date.fromisoformat(b["day"]) - date.fromisoformat(a["day"])).days == 1
-                and int(a["draw"]) == 288 and int(b["draw"]) == 1)
-    except (KeyError, ValueError, TypeError):
+        if ((date.fromisoformat(b["day"]) - date.fromisoformat(a["day"])).days != 1
+                or int(b["draw"]) != 1):
+            return False
+        previous, current = _draw_clock(a), _draw_clock(b)
+        return (current.hour == 0 and current.minute == 5
+                and current - previous == timedelta(minutes=minutes)
+                and previous.hour == (0 if minutes == 5 else 23)
+                and previous.minute == (0 if minutes == 5 else 55))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+def _sequential(a, b):
+    try:
+        if a["day"] == b["day"]:
+            return (int(b["draw"]) == int(a["draw"]) + 1
+                    and _draw_clock(b) - _draw_clock(a) == timedelta(minutes=5))
+        return _midnight_transition(a, b, 5)
+    except (KeyError, ValueError, TypeError, AttributeError):
         return False
 
 def _tail(history):
@@ -46,14 +67,11 @@ def _tail(history):
     out = [history[-1]]
     for r in reversed(history[:-1]):
         if not _sequential(r, out[0]):
-            # The live data provider sometimes omits draw #288 at midnight.
-            # Use only the *observed* rows, without fabricating the missing draw.
-            try:
-                midnight_gap = (r["draw"] == 287 and out[0]["draw"] == 1
-                    and (date.fromisoformat(out[0]["day"]) - date.fromisoformat(r["day"])).days == 1)
-            except (KeyError,ValueError,TypeError):
-                midnight_gap = False
-            if not midnight_gap:
+            # Only the observed midnight omission (23:55 -> 00:05) is
+            # accepted in the feature window, independent of final draw ID.
+            # It is NOT sequential for online learning: no missing draw
+            # is invented or credited as a verified prediction.
+            if not _midnight_transition(r, out[0], 10):
                 break
         out.insert(0, r)
         if len(out) == 288:

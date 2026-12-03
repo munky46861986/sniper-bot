@@ -2,7 +2,7 @@
 import unittest
 from datetime import datetime, timedelta
 from twin90_advance import ROME
-from twin90_gemello_v3 import model, generate, features, prepare, confirm_sent, reconcile, update_after_actual, describe
+from twin90_gemello_v3 import model, generate, features, prepare, confirm_sent, reconcile, update_after_actual, describe, _tail, _sequential
 from twin90_telegram import format_preview, format_draw
 
 def row(day, num):
@@ -78,6 +78,34 @@ class GemelloV3Tests(unittest.TestCase):
         self.assertFalse(confirm_sent(s,key,when=datetime(2026,11,28,6,45,tzinfo=ROME)))
         self.assertIsNone(reconcile(s,row("2026-11-28",81),key))
         self.assertIn("non verificabile",format_draw({"type":"DRAW_NOT_PREVIEWED","actual":row("2026-11-28",81)}))
+
+    def test_real_december_midnight_with_nonstandard_last_id(self):
+        # Observed 2026-12-02 #227 23:55 -> 2026-12-03 #001 00:05.
+        old = [row("2026-12-02", i) for i in range(74,228)]
+        for r in old:
+            h, m = divmod((r["draw"]+60)*5,60)
+            r["time"] = f"{h:02d}:{m:02d}"
+        new = [row("2026-12-03", i) for i in range(1,135)]
+        history = old + new
+        self.assertEqual(len(history),288)
+        self.assertEqual(old[-1]["time"],"23:55")
+        self.assertEqual(len(_tail(history)),288)
+        self.assertFalse(_sequential(old[-1],new[0]))
+        self.assertEqual(len(generate(history)),20)
+        state = {"history":history,"latest":"2026-12-03#134",
+                 "pending_notifications":[{"type":"PREVIEW","key":"2026-12-03#135"}]}
+        self.assertTrue(update_after_actual(state,row("2026-12-03",135),"2026-12-03#135"))
+        self.assertEqual(prepare(state,now=datetime(2026,12,3,11,11,tzinfo=ROME)),"2026-12-03#135")
+        self.assertEqual(len(state["pending_notifications"][0]["gemello_v3"]),20)
+
+    def test_clock_rejects_non_midnight_gap_and_accepts_real_closing_draw(self):
+        a = dict(row("2026-12-02",228),time="00:00")
+        b = row("2026-12-03",1)
+        self.assertTrue(_sequential(a,b))
+        self.assertFalse(_sequential(dict(a,time="23:50"),b))
+        self.assertEqual(len(_tail([dict(a,time="23:50"),b])),1)
+        self.assertEqual(len(_tail([row("2026-12-03",1),row("2026-12-03",3)])),1)
+        self.assertFalse(_sequential(row("2026-12-03",1),dict(row("2026-12-03",2),time="00:15")))
 
 if __name__=="__main__":
     unittest.main()
