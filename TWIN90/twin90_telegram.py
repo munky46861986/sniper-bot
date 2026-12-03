@@ -8,6 +8,7 @@ viene rimossa solo dopo la conferma HTTP dell'API Telegram.
 import argparse
 import json
 import os
+import time
 from pathlib import Path
 
 import requests
@@ -145,26 +146,54 @@ def format_message(item):
 
 
 def send_message(token,chat_id,message):
-    # Non stampare URL, response.request, token o dettagli di requests che
-    # potrebbero includere le credenziali nella URL.
-    try:
-        response=requests.post(
-            "https://api.telegram.org/bot"+token+"/sendMessage",
-            data={"chat_id":chat_id,"text":message,
-                  "disable_web_page_preview":"true"},
-            timeout=25,
-        )
-    except requests.RequestException:
-        raise RuntimeError("Telegram non raggiungibile; notifica conservata in coda") from None
-    if response.status_code!=200:
-        raise RuntimeError(f"Telegram HTTP {response.status_code}; notifica conservata in coda")
-    try:
-        result=response.json()
-    except ValueError:
-        raise RuntimeError("Telegram ha restituito JSON non valido") from None
-    if not result.get("ok"):
-        raise RuntimeError("Telegram non ha confermato la notifica")
-    return True
+    """Bounded retries for transient Telegram failures, never log credentials."""
+    last_error="Telegram non raggiungibile"
+    for attempt in range(3):
+        wait=1+attempt
+        try:
+            response=requests.post(
+                "https://api.telegram.org/bot"+token+"/sendMessage",
+                data={"chat_id":chat_id,"text":message,
+                      "disable_web_page_preview":"true"},
+                timeout=(4,8),
+            )
+        except requests.RequestException as exc:
+            last_error="Telegram rete: "+type(exc).__name__
+        else:
+            if response.status_code==200:
+                try:
+                    result=response.json()
+                except ValueError:
+                    # An ambiguous acknowledgement must never be scored.
+                    raise RuntimeError("Telegram JSON non valido; conferma assente") from None
+                if result.get("ok"):
+                    return True
+                raise RuntimeError("Telegram non ha confermato la notifica")
+            last_error=f"Telegram HTTP {response.status_code}"
+            if response.status_code==429:
+                try:
+                    wait=max(wait,float(response.json().get("parameters",{}).get("retry_after",1)))
+                except (ValueError,TypeError,AttributeError):
+                    pass
+                # Do not occupy the entire next-draw window with a rate limit.
+                if wait>10:
+                    break
+            elif not 500<=response.status_code<600:
+                break
+        if attempt<2:
+            time.sleep(wait)
+    raise RuntimeError(last_error+"; notifica conservata in coda") from None
+
+def _mark_expired_gemelli(state, now):
+    """Clean stale status only; never credit missing or late predictions."""
+    latest=state.get("latest")
+    for model in ("gemello_v2","gemello_v3"):
+        for key, record in state.get(model,{}).get("forecasts",{}).items():
+            if record.get("status")!="QUEUED" or record.get("sent_at"):
+                continue
+            if (latest and key<=latest) or (record.get("due_at") and
+                    now>=ts(record["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS)):
+                record["status"]="EXPIRED_UNDELIVERED"
 
 
 def publish(state,send_fn,now_fn=None,persist_fn=None):
@@ -182,8 +211,12 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         checkpoint()
         count+=1
     pending=state.setdefault("pending_notifications",[])
+    _mark_expired_gemelli(state,now_fn())
+    # A failed or delayed report must never block a live forecast behind it.
     while pending:
-        item=pending[0]
+        index=next((i for i,m in enumerate(pending) if m["type"]=="PREVIEW"
+                    and now_fn()<ts(m["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS)),0)
+        item=pending[index]
         if item["type"]=="PREVIEW" and (
             now_fn()>=ts(item["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS)
         ):
@@ -191,7 +224,7 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
             record=state.get("advance_forecasts",{}).get(item["key"])
             if record and not record.get("sent_at"):
                 record["status"]="EXPIRED_UNDELIVERED"
-            pending.pop(0)
+            pending.pop(index)
             checkpoint()
             continue
         message=format_message(item)
@@ -233,7 +266,7 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 multi_confirm(state,item["key"],confirmed_at)
             if item.get("ambata_guida"):
                 guida_confirm(state,item["key"],confirmed_at)
-        pending.pop(0)
+        pending.pop(index)
         checkpoint()
         count+=1
     return count

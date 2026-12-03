@@ -1,7 +1,9 @@
 """TWIN90 Telegram: format e anti-duplicati verificati senza inviare messaggi."""
 import unittest
+from unittest.mock import patch, Mock
+import requests
 from datetime import datetime
-from twin90_telegram import format_draw, format_summary, format_preview, publish
+from twin90_telegram import format_draw, format_summary, format_preview, publish, send_message
 from twin90_advance import ROME
 
 
@@ -103,5 +105,60 @@ class TelegramTests(unittest.TestCase):
         msg=format_summary({"type":"SUMMARY","count":14,"first_key":"2026-11-17#100","last_key":"2026-11-17#113"})
         self.assertIn("14 concorsi",msg)
 
+
+    def test_fresh_preview_precedes_old_report(self):
+        v=example(); key=v["key"]
+        pre={"type":"PREVIEW","key":key,"source_key":"2026-11-17#163",
+             "due_at":"2026-11-17T13:40:00+01:00","simulations":v["simulations"]}
+        s={"telegram_welcome_sent":True,"pending_notifications":[v,pre],
+           "advance_forecasts":{key:{"due_at":pre["due_at"],"sent_at":None}}}
+        calls=[]
+        def deliver(msg):
+            calls.append(msg)
+            if "ESTRAZIONE REALE" in msg:
+                raise RuntimeError("report unavailable")
+        with self.assertRaises(RuntimeError):
+            publish(s,deliver,now_fn=lambda:datetime(2026,11,17,13,36,tzinfo=ROME))
+        self.assertIn("SIMULAZIONE PREVENTIVA",calls[0])
+        self.assertEqual(s["advance_forecasts"][key]["status"],"SENT_BEFORE_DRAW")
+        self.assertEqual(s["pending_notifications"],[v])
+
+    @patch("twin90_telegram.time.sleep")
+    @patch("twin90_telegram.requests.post")
+    def test_transient_network_failure_retried(self, post, sleep):
+        ok=Mock(status_code=200); ok.json.return_value={"ok":True}
+        post.side_effect=[requests.exceptions.ConnectionError(),ok]
+        self.assertTrue(send_message("fake-token","fake-chat","test"))
+        self.assertEqual(post.call_count,2)
+        sleep.assert_called_once()
+
+    @patch("twin90_telegram.time.sleep")
+    @patch("twin90_telegram.requests.post")
+    def test_transient_failure_bounded(self,post,sleep):
+        post.side_effect=requests.exceptions.ConnectionError()
+        with self.assertRaises(RuntimeError):
+            send_message("fake-token","fake-chat","test")
+        self.assertEqual(post.call_count,3)
+        self.assertEqual(sleep.call_count,2)
+
+    @patch("twin90_telegram.time.sleep")
+    @patch("twin90_telegram.requests.post")
+    def test_retry_after_rate_limit(self,post,sleep):
+        limited=Mock(status_code=429)
+        limited.json.return_value={"parameters":{"retry_after":2}}
+        ok=Mock(status_code=200); ok.json.return_value={"ok":True}
+        post.side_effect=[limited,ok]
+        self.assertTrue(send_message("fake-token","fake-chat","test"))
+        sleep.assert_called_once_with(2)
+
+    def test_stale_gemelli_never_scored(self):
+        key="2026-11-17#163"
+        g={"forecasts":{key:{"status":"QUEUED","sent_at":None}},
+           "checked":15,"hits_sum":65,"online_draws":17}
+        s={"latest":key,"telegram_welcome_sent":True,"pending_notifications":[],
+           "gemello_v3":g}
+        self.assertEqual(publish(s,lambda msg:None),0)
+        self.assertEqual(g["forecasts"][key]["status"],"EXPIRED_UNDELIVERED")
+        self.assertEqual((g["checked"],g["hits_sum"],g["online_draws"]),(15,65,17))
 
 if __name__=="__main__":unittest.main()
