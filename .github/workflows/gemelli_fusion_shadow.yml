@@ -1,0 +1,55 @@
+name: GEMELLI FUSION - shadow evaluation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'shadow/gemelli_fusion.py'
+      - '.github/workflows/gemelli_fusion_shadow.yml'
+  schedule:
+    - cron: '32 * * * *'
+permissions:
+  contents: write
+concurrency:
+  group: gemelli-fusion-shadow
+  cancel-in-progress: false
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          sparse-checkout: |
+            /shadow/gemelli_fusion.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: twin90-live-state
+          path: _source
+          persist-credentials: false
+          sparse-checkout: |
+            /twin90_live_state.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/checkout@v4
+        with:
+          ref: gemelli-fusion-shadow-state
+          path: _report
+          sparse-checkout: |
+            /gemelli_fusion_shadow_report.json
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Evaluate historical preannounced forecasts only
+        run: |
+          python -m py_compile shadow/gemelli_fusion.py
+          python shadow/gemelli_fusion.py _source/twin90_live_state.json _report/gemelli_fusion_shadow_report.json
+      - name: Persist isolated report
+        working-directory: _report
+        run: |
+          git add gemelli_fusion_shadow_report.json
+          if git diff --cached --quiet; then exit 0; fi
+          git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Update GEMELLI FUSION shadow observations"
+          git push origin HEAD:gemelli-fusion-shadow-state
