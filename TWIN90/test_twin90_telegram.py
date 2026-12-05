@@ -161,4 +161,38 @@ class TelegramTests(unittest.TestCase):
         self.assertEqual(g["forecasts"][key]["status"],"EXPIRED_UNDELIVERED")
         self.assertEqual((g["checked"],g["hits_sum"],g["online_draws"]),(15,65,17))
 
+
+class GemelliFusionLiveTests(unittest.TestCase):
+    def preview(self):
+        return {"type":"PREVIEW", "key":"2026-11-17#164",
+                "gemello_v2":list(range(50,60))+list(range(80,90)),
+                "gemello_v3":list(range(50,60))+list(range(80,90))}
+
+    def test_exact_frozen_cross_product(self):
+        from twin90_telegram import gemelli_fusion_candidates, gemelli_fusion_append
+        p = self.preview()
+        pairs = gemelli_fusion_candidates(p)
+        self.assertEqual(len(pairs["A"]),100)
+        self.assertEqual(len(pairs["B"]),100)
+        self.assertIn([50,80], pairs["A"])
+        self.assertIn([80,50], pairs["B"])
+        msg, stored = gemelli_fusion_append("preview", {}, p)
+        self.assertIn("50-80",msg)
+        self.assertEqual(stored,pairs)
+        self.assertIsNone(gemelli_fusion_candidates({"type":"DRAW"}))
+
+    def test_only_acknowledged_pairs_scored(self):
+        from twin90_telegram import gemelli_fusion_append, gemelli_fusion_candidates
+        p = self.preview()
+        pairs = gemelli_fusion_candidates(p)
+        draw = {"type":"DRAW","key":p["key"],"actual":{"base":[50,80]}}
+        self.assertEqual(gemelli_fusion_append("report",{},draw),("report",None))
+        state = {"gemelli_fusion_live":{p["key"]:{"pairs":pairs,"status":"SENT_BEFORE_DRAW"}}}
+        msg, saved = gemelli_fusion_append("report",state,draw)
+        self.assertIn("H1 1/100",msg)
+        self.assertIsNone(saved)
+        msg, saved = gemelli_fusion_append("a"*4090,{},p)
+        self.assertEqual(msg,"a"*4090)
+        self.assertIsNone(saved)
+
 if __name__=="__main__":unittest.main()

@@ -29,6 +29,68 @@ def as_nums(vals):
     return " ".join(f"{int(x):02d}" for x in vals)
 
 
+
+# Independent virtual A/B display; never changes either source model.
+GEMELLI_FUSION_RULES = {"A": (50, 80), "B": (80, 50)}
+
+def gemelli_fusion_candidates(item):
+    if item.get("type") != "PREVIEW":
+        return None
+    v2, v3 = item.get("gemello_v2"), item.get("gemello_v3")
+    for nums in (v2, v3):
+        if (not isinstance(nums, list) or len(nums) != 20
+                or any(type(n) is not int or not 1 <= n <= 90 for n in nums)
+                or len(set(nums)) != 20):
+            return None
+    return {name: [[x, y] for x in sorted(v2) if lo2 <= x < lo2+10
+                          for y in sorted(v3) if lo3 <= y < lo3+10]
+            for name, (lo2, lo3) in GEMELLI_FUSION_RULES.items()}
+
+def gemelli_fusion_text(pairs, compact=False, actual=None):
+    if actual is not None:
+        lines = ["", "🔬 GEMELLI FUSION — verifica virtuale H1"]
+    else:
+        lines = ["", "🔬 GEMELLI FUSION V1 — SIMULAZIONE LIVE SHADOW"]
+    for name in GEMELLI_FUSION_RULES:
+        group = pairs[name]
+        lo2, lo3 = GEMELLI_FUSION_RULES[name]
+        title = f"{name} | V2 {lo2}–{lo2+9} × V3 {lo3}–{lo3+9}"
+        if actual is not None:
+            hits = [p for p in group if set(p) <= actual]
+            lines.append(f"{name}: H1 {len(hits)}/{len(group)} coppie coincidenti" +
+                         ((" | " + ", ".join(f"{x:02d}-{y:02d}" for x,y in hits)) if hits and not compact else ""))
+        elif not group:
+            lines.append(title + ": nessuna coppia")
+        elif compact:
+            left = as_nums(sorted({x for x,y in group}))
+            right = as_nums(sorted({y for x,y in group}))
+            lines.append(f"{title}: {len(group)} coppie virtuali ({left}) × ({right})")
+        else:
+            lines.append(title + f": {len(group)} coppie virtuali")
+            lines.append(", ".join(f"{x:02d}-{y:02d}" for x,y in group))
+    lines.append("Esperimento statistico, non consiglio di gioco. Nessuna puntata.")
+    return "\n".join(lines)
+
+def gemelli_fusion_append(message, state, item):
+    pairs = gemelli_fusion_candidates(item)
+    preview = pairs is not None
+    actual = None
+    if not preview and item.get("type") == "DRAW":
+        record = state.get("gemelli_fusion_live", {}).get(item.get("key"))
+        if record and record.get("status") == "SENT_BEFORE_DRAW":
+            pairs = record.get("pairs")
+            actual = set(item["actual"]["base"])
+    if pairs is None:
+        return message, None
+    # Keep the original notification usable even if Telegram's size limit is reached.
+    for compact in (False, True):
+        addition = gemelli_fusion_text(pairs, compact=compact, actual=actual)
+        combined = message + "\n" + addition
+        if len(combined.encode("utf-16-le")) // 2 <= 4096:
+            return combined, pairs if preview else None
+    return message, None
+
+
 def format_preview(item):
     forecasts=item["simulations"]
     expected=ts(item["due_at"])
@@ -246,6 +308,7 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         guida_text=guida_extra(item)
         if guida_text:
             message += "\n"+guida_text
+        message, gemelli_pairs = gemelli_fusion_append(message, state, item)
         send_fn(message)
         if item["type"]=="PREVIEW":
             confirmed_at=now_fn()
@@ -256,6 +319,15 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 gemello_confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("gemello_v3"):
                 gemello_v3_confirm_sent(state,item["key"],when=confirmed_at)
+            if gemelli_pairs is not None:
+                root = state.setdefault("gemelli_fusion_live", {})
+                early = (confirmed_at < ts(item["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS))
+                both = all(state.get(model, {}).get("forecasts", {}).get(item["key"], {}).get("status") == "SENT_BEFORE_DRAW"
+                           for model in ("gemello_v2", "gemello_v3"))
+                root[item["key"]] = {"pairs": gemelli_pairs, "sent_at": confirmed_at.isoformat(),
+                                     "status": "SENT_BEFORE_DRAW" if early and both else "UNVERIFIED"}
+                for old in sorted(root)[:-600]:
+                    root.pop(old, None)
             if item.get("dna_master"):
                 dna_master_confirm(state,item["key"],confirmed_at)
             if item.get("ritardatari_evolutivo"):
