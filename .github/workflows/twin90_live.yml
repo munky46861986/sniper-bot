@@ -29,6 +29,8 @@ on:
       - 'TWIN90/twin90_runner.py'
       - 'TWIN90/twin90_telegram.py'
       - 'TWIN90/twin90_decine_dinamiche.py'
+      - 'TWIN90/twin90_decine_precursori.py'
+      - 'TWIN90/test_twin90_decine_precursori.py'
       - 'TWIN90/test_twin90_decine_dinamiche.py'
       - 'TWIN90/test_twin90_live.py'
       - 'TWIN90/test_twin90_telegram.py'
@@ -78,6 +80,7 @@ jobs:
       - name: Test di integrita, sicurezza temporale e Telegram
         run: |
           python -m unittest discover -s TWIN90 -p 'test_twin90_decine_dinamiche.py' -v
+          python -m unittest discover -s TWIN90 -p 'test_twin90_decine_precursori.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_live.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_telegram.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_specialists.py' -v

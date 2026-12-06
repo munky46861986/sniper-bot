@@ -315,6 +315,12 @@ def main():
     result["ritardatari_evolutivo"]=evolutivo_describe(state)
     result["ambata_guida"]=guida_describe(state) if result["ambata_guida"].get("status") != "ERROR" else result["ambata_guida"]
     result["superambo_cashflow"]=cashflow_describe(state)
+    try:
+        from twin90_decine_precursori import tick as precursor_tick
+        result["decine_precursori_v1"]=precursor_tick(state)
+    except Exception as exc:
+        result["decine_precursori_v1"]={"status":"ERROR","error":type(exc).__name__}
+        state["decine_precursori_last_error"]=type(exc).__name__
     result["source_warnings"]=warnings
     sp.parent.mkdir(parents=True,exist_ok=True)
     sp.write_text(json.dumps(state,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")

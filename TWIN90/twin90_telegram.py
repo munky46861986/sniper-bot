@@ -322,6 +322,13 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         except Exception as exc:
             state["decine_dinamiche_last_error"] = type(exc).__name__
             decine_record = None
+        try:
+            from twin90_decine_precursori import format_report as precursor_report
+            study = precursor_report(state,item)
+            if study and len((message+"\n"+study).encode("utf-16-le"))//2 <= 4096:
+                message += "\n"+study
+        except Exception as exc:
+            state["decine_precursori_last_error"]=type(exc).__name__
         send_fn(message)
         if item["type"]=="PREVIEW":
             confirmed_at=now_fn()
