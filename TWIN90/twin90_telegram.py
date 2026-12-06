@@ -23,6 +23,8 @@ from twin90_cashflow import format_extra as cashflow_extra
 from twin90_ambata_guida import confirm as guida_confirm, format_extra as guida_extra
 from twin90_gemello_v2 import confirm_sent as gemello_confirm_sent
 from twin90_gemello_v3 import confirm_sent as gemello_v3_confirm_sent
+from twin90_decine_dinamiche import (snapshot as decine_snapshot, preview_text as decine_preview,
+    resolve as decine_resolve, acknowledge as decine_acknowledge)
 
 
 def as_nums(vals):
@@ -309,6 +311,17 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         if guida_text:
             message += "\n"+guida_text
         message, gemelli_pairs = gemelli_fusion_append(message, state, item)
+        decine_record = None
+        try:
+            decine_record = decine_snapshot(state, item)
+            decine_text = decine_preview(decine_record) if decine_record else decine_resolve(state, item)
+            if decine_text and len((message+"\n"+decine_text).encode("utf-16-le"))//2 <= 4096:
+                message += "\n"+decine_text
+            else:
+                decine_record = None
+        except Exception as exc:
+            state["decine_dinamiche_last_error"] = type(exc).__name__
+            decine_record = None
         send_fn(message)
         if item["type"]=="PREVIEW":
             confirmed_at=now_fn()
@@ -319,6 +332,11 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 gemello_confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("gemello_v3"):
                 gemello_v3_confirm_sent(state,item["key"],when=confirmed_at)
+            if decine_record is not None:
+                try:
+                    decine_acknowledge(state, decine_record, confirmed_at)
+                except Exception as exc:
+                    state["decine_dinamiche_last_error"] = type(exc).__name__
             if gemelli_pairs is not None:
                 root = state.setdefault("gemelli_fusion_live", {})
                 early = (confirmed_at < ts(item["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS))
