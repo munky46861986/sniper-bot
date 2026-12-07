@@ -1,6 +1,6 @@
 """DECINA 50-59 HISTORICAL MATCH V1: prospective research, no wagering.
 Frozen historical context counts, pooled over the 45 unordered pairs.
-Telegram discloses only a commitment before the draw, pairs and outcomes after.
+Telegram displays experimental pairs and commitment before the draw; outcomes after.
 """
 import hashlib
 import itertools
@@ -132,7 +132,13 @@ def tick(state):
 
 def report(state,item,record=None):
     if record is not None:
-        return "🔬 50–59 HISTORICAL MATCH | 2 coppie SHADOW registrate. Impronta: "+record["commitment"]+" (non è una giocata)."
+        pairs = " / ".join("%02d-%02d" % tuple(p) for p in record["pairs"])
+        counts = " / ".join(str(N[i]) for i in record["contexts"])
+        return ("🔬 50–59 HISTORICAL MATCH LIVE | #"+record["key"]+
+                "\nAmbi virtuali H1: "+pairs+
+                "\nCasi storici di coppie comparabili: "+counts+
+                "\nSimulazione: vantaggio non dimostrato, nessuna puntata automatica."+
+                "\nImpronta: "+record["commitment"])
     if item.get("type") not in ("DRAW","DRAW_NOT_PREVIEWED"):
         return ""
     rec=root(state)["records"].get(item.get("key"))
