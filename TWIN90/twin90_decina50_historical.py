@@ -10,8 +10,11 @@ import secrets
 from datetime import timedelta
 from twin90_advance import MIN_LEAD_SECONDS, next_concorso, ts
 
-ROOT = "decina50_historical_shadow_v1"
-VERSION = "2026-12-07-v1"
+LEGACY_ROOT = "decina50_historical_shadow_v1"
+ROOT = "decina50_historical_shadow_v2"
+VERSION = "2026-12-07-v2-h5"
+PAIR_COUNT = 5
+HORIZON = 5
 NUMBERS = tuple(range(50,60))
 PAIRS = tuple(itertools.combinations(NUMBERS,2))
 P0 = 20*19/(90*89)
@@ -26,7 +29,8 @@ H = tuple(map(int, "332,235,1711,1140,52,21,1969,1278,9761,6041,269,168,3184,214
 
 def root(state):
     return state.setdefault(ROOT, {"version":VERSION, "records":{}, "issued":0,
-        "completed":0, "invalid":0, "hits":0, "control_hits":0})
+        "completed":0, "invalid":0, "hits":0, "control_hits":0,
+        "by_h":{str(h):{"windows":0,"pairs":0,"hits":0,"control_hits":0} for h in range(1,HORIZON+1)}})
 
 def row_key(row):
     return "%s#%03d" % (row["day"], int(row["draw"]))
@@ -87,8 +91,11 @@ def build(state,item,now):
     random.Random(seed(key,"ties")).shuffle(order)
     def score(p):
         i=ctx[p]; return (H[i]+100*P0)/(N[i]+100)
-    pairs=sorted(order,key=score,reverse=True)[:2]
-    control=random.Random(seed(key,"control")).sample(list(PAIRS),2)
+    pairs=sorted(order,key=score,reverse=True)[:PAIR_COUNT]
+    # Permutation preserves shared-number structure in the matched control.
+    perm=list(NUMBERS)
+    random.Random(seed(key,"control")).shuffle(perm)
+    control=[tuple(sorted((perm[a-50],perm[b-50]))) for a,b in pairs]
     rec={"version":VERSION,"key":key,"source_key":item["source_key"],"due_at":item["due_at"],
          "created_at":now.isoformat(),"pairs":[list(p) for p in pairs],
          "control":[list(p) for p in control],"contexts":[ctx[p] for p in pairs],
@@ -107,8 +114,10 @@ def acknowledge(state,record,when):
     r["issued"]+=1
     return True
 
-def tick(state):
-    r=root(state)
+def tick_legacy(state):
+    r=state.get(LEGACY_ROOT)
+    if r is None:
+        return
     history=state.get("history",[])
     index={row_key(row):row for row in history}
     latest=history and row_key(history[-1])
@@ -130,23 +139,86 @@ def tick(state):
             del r["records"][key]
     return {k:v for k,v in r.items() if k!="records"}
 
+def target_keys(key):
+    day,num=key.split("#")
+    from datetime import date
+    d=date.fromisoformat(day)
+    n=int(num)
+    result=[]
+    for _ in range(HORIZON):
+        result.append(f"{d.isoformat()}#{n:03d}")
+        n+=1
+        if n>288:
+            n=1
+            d+=timedelta(days=1)
+    return result
+
+def tick(state):
+    tick_legacy(state)
+    r=root(state)
+    history=state.get("history",[])
+    index={row_key(row):row for row in history}
+    latest=history and row_key(history[-1])
+    for key,rec in r["records"].items():
+        if rec["status"]!="PENDING" or not latest or key>latest:
+            continue
+        if (rec["version"]!=VERSION or digest(rec)!=rec["commitment"] or
+            ts(rec["sent_at"])>=ts(rec["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS)):
+            rec["status"]="INVALID"; r["invalid"]+=1; continue
+        steps=rec.setdefault("steps",[])
+        keys=target_keys(key)
+        for h in range(len(steps),HORIZON):
+            expected=keys[h]
+            if expected>latest:
+                break
+            row=index.get(expected)
+            if not row or not valid(row):
+                rec["status"]="INVALID"; r["invalid"]+=1; break
+            if h and (expected!=next_concorso(index[keys[h-1]])[0] if keys[h-1] in index else False):
+                rec["status"]="INVALID"; r["invalid"]+=1; break
+            # Freeze pairs; count each distinct pair once by its first hit.
+            actual=set(row["base"])
+            prev=steps[-1] if steps else {"hits":[0]*PAIR_COUNT,"control_hits":[0]*PAIR_COUNT}
+            hit=[int(bool(x) or set(p)<=actual) for x,p in zip(prev["hits"],rec["pairs"])]
+            ctl=[int(bool(x) or set(p)<=actual) for x,p in zip(prev["control_hits"],rec["control"])]
+            steps.append({"key":expected,"h":h+1,"hits":hit,"control_hits":ctl})
+        if rec["status"]=="PENDING" and len(steps)==HORIZON:
+            rec["status"]="COMPLETED"
+            rec["hits"]=steps[-1]["hits"]; rec["control_hits"]=steps[-1]["control_hits"]
+            r["completed"]+=1
+            r["hits"]+=sum(rec["hits"]); r["control_hits"]+=sum(rec["control_hits"])
+            # All horizons use the same fully observed windows.
+            for s in steps:
+                cell=r["by_h"][str(s["h"])]
+                cell["windows"]+=1; cell["pairs"]+=PAIR_COUNT
+                cell["hits"]+=sum(s["hits"]); cell["control_hits"]+=sum(s["control_hits"])
+    for k in sorted(r["records"])[:-400]:
+        if r["records"][k]["status"]!="PENDING":
+            del r["records"][k]
+    return {k:v for k,v in r.items() if k!="records"}
+
 def report(state,item,record=None):
     if record is not None:
-        pairs = " / ".join("%02d-%02d" % tuple(p) for p in record["pairs"])
-        counts = " / ".join(str(N[i]) for i in record["contexts"])
-        return ("🔬 50–59 HISTORICAL MATCH LIVE | #"+record["key"]+
-                "\nAmbi virtuali H1: "+pairs+
-                "\nCasi storici di coppie comparabili: "+counts+
-                "\nSimulazione: vantaggio non dimostrato, nessuna puntata automatica."+
+        pairs=" / ".join("%02d-%02d"%tuple(p) for p in record["pairs"])
+        return ("🔬 50–59 HISTORICAL MATCH V2 | "+record["key"]+
+                "\n5 coppie virtuali H1–H5: "+pairs+
+                "\nCoppie fisse per 5 estrazioni. Studio virtuale, vantaggio non dimostrato."+
                 "\nImpronta: "+record["commitment"])
     if item.get("type") not in ("DRAW","DRAW_NOT_PREVIEWED"):
         return ""
-    rec=root(state)["records"].get(item.get("key"))
-    if not rec or rec["status"]!="COMPLETED":
-        return ""
-    pairs=" / ".join("%02d-%02d: %s"%(*p,"HIT" if hit else "NO") for p,hit in zip(rec["pairs"],rec["hits"]))
+    key=item.get("key")
     r=root(state)
-    return ("🔬 50–59 HISTORICAL MATCH | esiti SHADOW H1: "+pairs+
-            " | controllo: "+str(sum(rec["control_hits"]))+"/2"+
-            " | totale: "+str(r["hits"])+"/"+str(2*r["completed"])+
-            " (casuale "+str(r["control_hits"])+"/"+str(2*r["completed"])+"). Nessuna puntata.")
+    lines=[]
+    for rec in r["records"].values():
+        if rec["status"]=="INVALID":
+            continue
+        step=next((s for s in rec.get("steps",[]) if s["key"]==key),None)
+        if step is None:
+            continue
+        h=step["h"]
+        hits=" / ".join("%02d-%02d"%tuple(p) for p,hit in zip(rec["pairs"],step["hits"]) if hit) or "nessuna"
+        lines.append(f"{rec['key']} | H{h}: {sum(step['hits'])}/{PAIR_COUNT} cumulative ({hits}); casuale {sum(step['control_hits'])}/{PAIR_COUNT}")
+    if not lines:
+        return ""
+    totals=" / ".join(f"H{h} {r['by_h'][str(h)]['hits']}/{r['by_h'][str(h)]['pairs']}" for h in range(1,HORIZON+1))
+    return "🔬 50–59 HISTORICAL MATCH V2 | esiti SHADOW H1–H5\n"+"\n".join(lines)+"\nTotali finestre concluse: "+totals+"\nNessuna puntata."
