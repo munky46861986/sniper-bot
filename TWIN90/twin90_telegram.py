@@ -329,6 +329,18 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 message += "\n"+study
         except Exception as exc:
             state["decine_precursori_last_error"]=type(exc).__name__
+        precursor_fusion_record = None
+        try:
+            from twin90_precursor_fusion import build as build_precursor_fusion, report as fusion_study_report
+            precursor_fusion_record = build_precursor_fusion(state,item)
+            study = fusion_study_report(state,item,precursor_fusion_record)
+            if study and len((message+"\n"+study).encode("utf-16-le"))//2 <= 4096:
+                message += "\n"+study
+            else:
+                precursor_fusion_record = None
+        except Exception as exc:
+            precursor_fusion_record = None
+            state["precursor_fusion_last_error"]=type(exc).__name__
         send_fn(message)
         if item["type"]=="PREVIEW":
             confirmed_at=now_fn()
@@ -339,6 +351,12 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 gemello_confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("gemello_v3"):
                 gemello_v3_confirm_sent(state,item["key"],when=confirmed_at)
+            if precursor_fusion_record is not None:
+                try:
+                    from twin90_precursor_fusion import acknowledge as acknowledge_precursor_fusion
+                    acknowledge_precursor_fusion(state,precursor_fusion_record,confirmed_at)
+                except Exception as exc:
+                    state["precursor_fusion_last_error"]=type(exc).__name__
             if decine_record is not None:
                 try:
                     decine_acknowledge(state, decine_record, confirmed_at)

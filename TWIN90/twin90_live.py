@@ -328,6 +328,12 @@ def main():
     except Exception as exc:
         result["decine_precursori_v1"]={"status":"ERROR","error":type(exc).__name__}
         state["decine_precursori_last_error"]=type(exc).__name__
+    try:
+        from twin90_precursor_fusion import tick as precursor_fusion_tick
+        result["superambo_precursor_fusion_v1"]=precursor_fusion_tick(state)
+    except Exception as exc:
+        result["superambo_precursor_fusion_v1"]={"status":"ERROR","error":type(exc).__name__}
+        state["precursor_fusion_last_error"]=type(exc).__name__
     result["source_warnings"]=warnings
     sp.parent.mkdir(parents=True,exist_ok=True)
     sp.write_text(json.dumps(state,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")

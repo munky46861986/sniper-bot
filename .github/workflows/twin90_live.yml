@@ -32,6 +32,8 @@ on:
       - 'TWIN90/twin90_telegram.py'
       - 'TWIN90/twin90_decine_dinamiche.py'
       - 'TWIN90/twin90_decine_precursori.py'
+      - 'TWIN90/twin90_precursor_fusion.py'
+      - 'TWIN90/test_twin90_precursor_fusion.py'
       - 'TWIN90/test_twin90_decine_precursori.py'
       - 'TWIN90/test_twin90_decine_dinamiche.py'
       - 'TWIN90/test_twin90_live.py'
@@ -83,6 +85,7 @@ jobs:
         run: |
           python -m unittest discover -s TWIN90 -p 'test_twin90_decine_dinamiche.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_decine_precursori.py' -v
+          python -m unittest discover -s TWIN90 -p 'test_twin90_precursor_fusion.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_live.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_history_recovery.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_telegram.py' -v
