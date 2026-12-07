@@ -5,6 +5,8 @@ on:
   push:
     paths:
       - 'TWIN90/twin90_live.py'
+      - 'TWIN90/twin90_history_recovery.py'
+      - 'TWIN90/test_twin90_history_recovery.py'
       - 'TWIN90/twin90_advance.py'
       - 'TWIN90/twin90_specialists.py'
       - 'TWIN90/twin90_gemello_v2.py'
@@ -82,6 +84,7 @@ jobs:
           python -m unittest discover -s TWIN90 -p 'test_twin90_decine_dinamiche.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_decine_precursori.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_live.py' -v
+          python -m unittest discover -s TWIN90 -p 'test_twin90_history_recovery.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_telegram.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_specialists.py' -v
           python -m unittest discover -s TWIN90 -p 'test_twin90_gemello_v2.py' -v

@@ -291,7 +291,14 @@ def main():
     # Historical completed cases are imported as REPLAY before new observations.
     cashflow_refresh(state)
     real,warnings=fetch_real()
+    recovery = {"status":"NOT_RUN"}
+    try:
+        from twin90_history_recovery import repair as repair_history
+        real,recovery=repair_history(state,real,check)
+    except Exception as exc:
+        recovery={"status":"ERROR","error":type(exc).__name__}
     result=ingest(state,real,model)
+    result["history_recovery"]=recovery
     try:
         from dna_master_archive import collect as collect_dna_history
         dna_rows,archive_report=collect_dna_history(state,real)
