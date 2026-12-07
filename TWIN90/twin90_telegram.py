@@ -276,6 +276,12 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         count+=1
     pending=state.setdefault("pending_notifications",[])
     _mark_expired_gemelli(state,now_fn())
+    try:
+        from twin90_decina50_historical import tick as decina50_tick, ROOT as DECINA50_ROOT
+        if DECINA50_ROOT in state:
+            decina50_tick(state)
+    except Exception as exc:
+        state["decina50_last_error"]=type(exc).__name__
     # A failed or delayed report must never block a live forecast behind it.
     while pending:
         index=next((i for i,m in enumerate(pending) if m["type"]=="PREVIEW"
@@ -341,9 +347,36 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         except Exception as exc:
             precursor_fusion_record = None
             state["precursor_fusion_last_error"]=type(exc).__name__
+        decina50_record = None
+        decina50_separate = ""
+        try:
+            from twin90_decina50_historical import build as decina50_build, report as decina50_report
+            decina50_record = decina50_build(state,item,now_fn())
+            study = decina50_report(state,item,decina50_record)
+            if study:
+                if len((message+"\n"+study).encode("utf-16-le"))//2 <= 4096:
+                    message += "\n"+study
+                else:
+                    decina50_separate = study
+        except Exception as exc:
+            decina50_record = None
+            state["decina50_last_error"]=type(exc).__name__
         send_fn(message)
+        if decina50_separate:
+            try:
+                send_fn(decina50_separate)
+                count+=1
+            except Exception as exc:
+                decina50_record=None
+                state["decina50_last_error"]=type(exc).__name__
         if item["type"]=="PREVIEW":
             confirmed_at=now_fn()
+            if decina50_record is not None:
+                try:
+                    from twin90_decina50_historical import acknowledge as decina50_acknowledge
+                    decina50_acknowledge(state,decina50_record,confirmed_at)
+                except Exception as exc:
+                    state["decina50_last_error"]=type(exc).__name__
             confirm_sent(state,item["key"],when=confirmed_at)
             if item.get("specialists"):
                 specialist_confirm_sent(state,item["key"],when=confirmed_at)
