@@ -277,8 +277,8 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
     pending=state.setdefault("pending_notifications",[])
     _mark_expired_gemelli(state,now_fn())
     try:
-        from twin90_decina50_historical import tick as decina50_tick, ROOT as DECINA50_ROOT
-        if DECINA50_ROOT in state:
+        from twin90_decina50_historical import tick as decina50_tick, ROOT as DECINA50_ROOT, LEGACY_ROOT as DECINA50_LEGACY_ROOT
+        if DECINA50_ROOT in state or DECINA50_LEGACY_ROOT in state:
             decina50_tick(state)
     except Exception as exc:
         state["decina50_last_error"]=type(exc).__name__
