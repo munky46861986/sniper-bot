@@ -23,6 +23,7 @@ from twin90_cashflow import format_extra as cashflow_extra
 from twin90_ambata_guida import confirm as guida_confirm, format_extra as guida_extra
 from twin90_gemello_v2 import confirm_sent as gemello_confirm_sent
 from twin90_gemello_v3 import confirm_sent as gemello_v3_confirm_sent
+import twin90_gemello_v4 as v4
 from twin90_decine_dinamiche import (snapshot as decine_snapshot, preview_text as decine_preview,
     resolve as decine_resolve, acknowledge as decine_acknowledge)
 
@@ -251,7 +252,7 @@ def send_message(token,chat_id,message):
 def _mark_expired_gemelli(state, now):
     """Clean stale status only; never credit missing or late predictions."""
     latest=state.get("latest")
-    for model in ("gemello_v2","gemello_v3"):
+    for model in ("gemello_v2","gemello_v3","gemello_v4"):
         for key, record in state.get(model,{}).get("forecasts",{}).items():
             if record.get("status")!="QUEUED" or record.get("sent_at"):
                 continue
@@ -414,6 +415,16 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
                 multi_confirm(state,item["key"],confirmed_at)
             if item.get("ambata_guida"):
                 guida_confirm(state,item["key"],confirmed_at)
+        # V4 gets its own small message; failures never block existing models.
+        try:
+            v4_text=v4.report(item)
+            if v4_text and (item["type"]!="PREVIEW" or now_fn()<ts(item["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS)):
+                send_fn(v4_text)
+                count+=1
+                if item["type"]=="PREVIEW":
+                    v4.confirm_sent(state,item["key"],when=now_fn())
+        except Exception as exc:
+            state["gemello_v4_telegram_error"]=type(exc).__name__
         pending.pop(index)
         checkpoint()
         count+=1

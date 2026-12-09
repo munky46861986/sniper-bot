@@ -107,5 +107,34 @@ class GemelloV3Tests(unittest.TestCase):
         self.assertEqual(len(_tail([row("2026-12-03",1),row("2026-12-03",3)])),1)
         self.assertFalse(_sequential(row("2026-12-03",1),dict(row("2026-12-03",2),time="00:15")))
 
+class GemelloV4Tests(unittest.TestCase):
+    def test_causal_v4_original_weights_and_online(self):
+        import twin90_gemello_v4 as v4
+        import random
+        rng=random.Random(44217)
+        s=fixture()
+        for r in s["history"]:
+            q=rng.sample(range(1,91),35)
+            r.update(base=sorted(q[:20]),extra=sorted(q[20:]),oro1=q[0],oro2=q[1])
+        key="2026-11-28#081";now=datetime(2026,11,28,6,41,tzinfo=ROME)
+        self.assertEqual(v4.features(s["history"]).shape,(90,25))
+        self.assertEqual(v4.prepare(s,now),key)
+        pred=s["pending_notifications"][0]["gemello_v4"]
+        self.assertEqual(len(set(pred["base"])),20)
+        self.assertEqual(len(set(pred["extra"])),15)
+        self.assertFalse(set(pred["base"])&set(pred["extra"]))
+        self.assertIn(pred["oro1"],pred["base"])
+        self.assertIn(pred["oro2"],pred["base"])
+        self.assertNotEqual(pred["oro1"],pred["oro2"])
+        self.assertIn("GEMELLO V4",v4.report(s["pending_notifications"][0]))
+        actual=row("2026-11-28",81)
+        self.assertIsNone(v4.reconcile(s,actual,key))
+        self.assertTrue(v4.confirm_sent(s,key,now))
+        self.assertEqual(v4.reconcile(s,actual,key)["checked"],1)
+        self.assertIsNone(v4.reconcile(s,actual,key))
+        self.assertTrue(v4.update_after_actual(s,actual,key))
+        self.assertFalse(v4.update_after_actual(s,actual,key))
+        self.assertEqual(s["gemello_v4"]["steps"],149760)
+
 if __name__=="__main__":
     unittest.main()
