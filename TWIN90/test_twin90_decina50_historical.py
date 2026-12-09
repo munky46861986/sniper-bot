@@ -77,5 +77,35 @@ class HistoricalMatchTests(unittest.TestCase):
         tick(s)
         self.assertEqual(sum(rec["steps"][1]["hits"]),5)
         self.assertEqual(sum(rec["steps"][0]["hits"]),0)
+    def test_fixed_h1_prospective(self):
+        from twin90_decina50_historical import FIXED_ROOT,FIXED_PAIRS,fixed_tick,fixed_record
+        s,p,d,row=self.fixture()
+        rec=build(s,p,d-timedelta(minutes=3))
+        self.assertIn(fixed_record(rec)["commitment"],report(s,p,rec))
+        self.assertNotIn(FIXED_ROOT,s)
+        self.assertTrue(acknowledge(s,rec,d-timedelta(minutes=3)))
+        self.assertFalse(acknowledge(s,rec,d-timedelta(minutes=2)))
+        self.assertEqual(s[FIXED_ROOT]["records"][p["key"]]["pairs"],[list(x) for x in FIXED_PAIRS])
+        s["history"].append(row(121,d))
+        self.assertEqual(fixed_tick(s,d-timedelta(seconds=1))["completed"],0)
+        result=fixed_tick(s,d)
+        self.assertEqual(result["completed"],1)
+        self.assertEqual(result["hits"],5)
+        self.assertEqual(result["dynamic_hits"],5)
+        self.assertEqual(result["control_hits"],5)
+        self.assertEqual(fixed_tick(s,d)["hits"],5)
+        self.assertEqual(s[ROOT]["completed"],0)
+        self.assertIn("FIXED H1",report(s,{"type":"DRAW","key":p["key"]}))
+    def test_fixed_h1_gap(self):
+        from twin90_decina50_historical import FIXED_ROOT,fixed_tick
+        s,p,d,row=self.fixture()
+        rec=build(s,p,d-timedelta(minutes=3))
+        self.assertFalse(acknowledge(s,rec,d))
+        self.assertNotIn(FIXED_ROOT,s)
+        self.assertTrue(acknowledge(s,rec,d-timedelta(minutes=3)))
+        s["history"].append(row(122,d+timedelta(minutes=5)))
+        self.assertEqual(fixed_tick(s,d+timedelta(minutes=5))["invalid"],1)
+        self.assertEqual(s[FIXED_ROOT]["hits"],0)
+
 if __name__=="__main__":
     unittest.main()

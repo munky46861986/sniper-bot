@@ -7,12 +7,15 @@ import itertools
 import json
 import random
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 from twin90_advance import MIN_LEAD_SECONDS, next_concorso, ts
 
 LEGACY_ROOT = "decina50_historical_shadow_v1"
 ROOT = "decina50_historical_shadow_v2"
 VERSION = "2026-12-07-v2-h5"
+FIXED_ROOT = "decina50_fixed_h1_shadow_v1"
+FIXED_VERSION = "2026-12-09-fixed-h1-v1"
+FIXED_PAIRS = ((54,56),(52,58),(56,58),(50,54),(51,56))
 PAIR_COUNT = 5
 HORIZON = 5
 NUMBERS = tuple(range(50,60))
@@ -103,6 +106,85 @@ def build(state,item,now):
     rec["commitment"]=digest(rec)
     return rec
 
+def fixed_record(record):
+    perm=list(NUMBERS)
+    random.Random(seed(record["key"],FIXED_VERSION+"|control")).shuffle(perm)
+    rec={"version":FIXED_VERSION,"key":record["key"],"source_key":record["source_key"],
+         "due_at":record["due_at"],"created_at":record["created_at"],
+         "pairs":[list(p) for p in FIXED_PAIRS],
+         "control":[sorted((perm[a-50],perm[b-50])) for a,b in FIXED_PAIRS],
+         "nonce":record["nonce"],"dynamic_commitment":record["commitment"]}
+    rec["commitment"]=digest(rec)
+    return rec
+
+def fixed_acknowledge(state,record,when):
+    due=ts(record["due_at"])
+    history=state.get("history",[])
+    if (when>=due-timedelta(seconds=MIN_LEAD_SECONDS) or when<ts(record["created_at"])
+        or not history or row_key(history[-1])!=record["source_key"]
+        or next_concorso(history[-1])!=(record["key"],due)):
+        return False
+    r=state.setdefault(FIXED_ROOT,{"version":FIXED_VERSION,"records":{},
+        "issued":0,"completed":0,"invalid":0,"hits":0,"control_hits":0,"dynamic_hits":0,
+        "by_pair":{"%02d-%02d"%p:{"observed":0,"hits":0} for p in FIXED_PAIRS}})
+    if record["key"] in r["records"]:
+        return False
+    rec=fixed_record(record)
+    rec.update(status="PENDING",sent_at=when.isoformat())
+    r["records"][rec["key"]]=rec
+    r["issued"]+=1
+    return True
+
+def fixed_tick(state,now=None):
+    r=state.get(FIXED_ROOT)
+    if r is None:
+        return None
+    history=state.get("history",[])
+    index={row_key(row):row for row in history}
+    latest=history and row_key(history[-1])
+    for key,rec in r["records"].items():
+        if rec["status"]!="PENDING" or not latest or key>latest:
+            continue
+        due=ts(rec["due_at"])
+        if (now if now is not None else datetime.now(due.tzinfo))<due:
+            continue
+        row=index.get(key)
+        dynamic=state.get(ROOT,{}).get("records",{}).get(key)
+        if (not row or not valid(row) or row.get("time")!=due.strftime("%H:%M")
+            or row.get("day")!=due.date().isoformat()
+            or rec["version"]!=FIXED_VERSION or digest(rec)!=rec["commitment"]
+            or rec["pairs"]!=[list(p) for p in FIXED_PAIRS]
+            or ts(rec["sent_at"])>=due-timedelta(seconds=MIN_LEAD_SECONDS)
+            or ts(rec["sent_at"])<ts(rec["created_at"])
+            or not dynamic or digest(dynamic)!=dynamic["commitment"]
+            or dynamic["commitment"]!=rec["dynamic_commitment"]
+            or dynamic.get("sent_at")!=rec["sent_at"]):
+            rec["status"]="INVALID"; r["invalid"]+=1; continue
+        actual=set(row["base"])
+        for field,pairs in (("hits",rec["pairs"]),("control_hits",rec["control"]),("dynamic_hits",dynamic["pairs"])):
+            rec[field]=[int(set(p)<=actual) for p in pairs]
+            r[field]+=sum(rec[field])
+        rec["status"]="COMPLETED"
+        r["completed"]+=1
+        for p,hit in zip(rec["pairs"],rec["hits"]):
+            cell=r["by_pair"]["%02d-%02d"%tuple(p)]
+            cell["observed"]+=1; cell["hits"]+=hit
+    for key in sorted(r["records"])[:-400]:
+        if r["records"][key]["status"]!="PENDING":
+            del r["records"][key]
+    return {k:v for k,v in r.items() if k!="records"}
+
+def fixed_report(state,key):
+    r=state.get(FIXED_ROOT,{})
+    rec=r.get("records",{}).get(key)
+    if not rec or rec["status"]!="COMPLETED":
+        return ""
+    n=r["completed"]*PAIR_COUNT
+    return (f"\n50–59 FIXED H1 | esito virtuale {sum(rec['hits'])}/5; dinamico "
+            f"{sum(rec['dynamic_hits'])}/5; controllo {sum(rec['control_hits'])}/5"
+            f"\nTotali H1: fisso {r['hits']}/{n}, dinamico {r['dynamic_hits']}/{n}, "
+            f"casuale {r['control_hits']}/{n}. Nessuna puntata.")
+
 def acknowledge(state,record,when):
     if not record or when>=ts(record["due_at"])-timedelta(seconds=MIN_LEAD_SECONDS):
         return False
@@ -112,6 +194,7 @@ def acknowledge(state,record,when):
     record.update(status="PENDING",sent_at=when.isoformat())
     r["records"][record["key"]]=record
     r["issued"]+=1
+    fixed_acknowledge(state,record,when)
     return True
 
 def tick_legacy(state):
@@ -155,6 +238,7 @@ def target_keys(key):
 
 def tick(state):
     tick_legacy(state)
+    fixed_tick(state)
     r=root(state)
     history=state.get("history",[])
     index={row_key(row):row for row in history}
@@ -203,7 +287,8 @@ def report(state,item,record=None):
         return ("🔬 50–59 HISTORICAL MATCH V2 | "+record["key"]+
                 "\n5 coppie virtuali H1–H5: "+pairs+
                 "\nCoppie fisse per 5 estrazioni. Studio virtuale, vantaggio non dimostrato."+
-                "\nImpronta: "+record["commitment"])
+                "\nImpronta: "+record["commitment"]+
+                "\nFIXED H1: cinque coppie congelate, solo ricerca virtuale. Impronta: "+fixed_record(record)["commitment"])
     if item.get("type") not in ("DRAW","DRAW_NOT_PREVIEWED"):
         return ""
     key=item.get("key")
@@ -219,6 +304,6 @@ def report(state,item,record=None):
         hits=" / ".join("%02d-%02d"%tuple(p) for p,hit in zip(rec["pairs"],step["hits"]) if hit) or "nessuna"
         lines.append(f"{rec['key']} | H{h}: {sum(step['hits'])}/{PAIR_COUNT} cumulative ({hits}); casuale {sum(step['control_hits'])}/{PAIR_COUNT}")
     if not lines:
-        return ""
+        return fixed_report(state,key).lstrip("\n")
     totals=" / ".join(f"H{h} {r['by_h'][str(h)]['hits']}/{r['by_h'][str(h)]['pairs']}" for h in range(1,HORIZON+1))
-    return "🔬 50–59 HISTORICAL MATCH V2 | esiti SHADOW H1–H5\n"+"\n".join(lines)+"\nTotali finestre concluse: "+totals+"\nNessuna puntata."
+    return "🔬 50–59 HISTORICAL MATCH V2 | esiti SHADOW H1–H5\n"+"\n".join(lines)+"\nTotali finestre concluse: "+totals+"\nNessuna puntata."+fixed_report(state,key)
