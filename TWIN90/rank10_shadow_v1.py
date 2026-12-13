@@ -1,4 +1,4 @@
-"""Frozen five-position research cycles, no wagers or pre-draw numbers."""
+"""Frozen five-position research cycles with pre-draw disclosure; no wagers."""
 import hashlib
 import json
 import secrets
@@ -90,7 +90,16 @@ def tick(state, send, now_fn, checkpoint):
         keys.append(f'{d.isoformat()}#{(num-1)%288+1:03d}')
     nonce=secrets.token_hex(16)
     digest=hashlib.sha256(json.dumps([keys,pairs,nonce],sort_keys=True,separators=(',',':')).encode()).hexdigest()
-    send(f'RANK10 SHADOW | ciclo {target} congelato H1-H5. Nessuna puntata. SHA256: {digest}. Risultati a ciclo concluso.')
+    lines = [f"RANK10 SHADOW V1 | PREVIEW {target}",
+             "5 coppie virtuali fisse prima di H1, valide fino a H5:"]
+    for label, pair in pairs.items():
+        lines.append(f"{label}: {pair[0]:02d}-{pair[1]:02d}")
+    lines.extend(["Nessuna puntata automatica. Vantaggio predittivo non dimostrato.",
+                  "Risultati H1-H5 a ciclo concluso.",
+                  "SHA256: " + digest])
+    if now_fn() >= due-timedelta(seconds=MIN_LEAD_SECONDS):
+        return sent
+    send("\n".join(lines))
     sent+=1
     acknowledged=now_fn()
     if acknowledged<due-timedelta(seconds=MIN_LEAD_SECONDS):
