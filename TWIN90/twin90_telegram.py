@@ -428,6 +428,13 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
         pending.pop(index)
         checkpoint()
         count+=1
+    # Isolated research audit: no pre-draw numbers or wagers.
+    try:
+        from rank10_shadow_v1 import tick as rank10_tick
+        count += rank10_tick(state, send_fn, now_fn, checkpoint)
+    except Exception as exc:
+        state["rank10_shadow_last_error"] = type(exc).__name__
+        checkpoint()
     return count
 
 
