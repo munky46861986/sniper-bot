@@ -435,6 +435,12 @@ def publish(state,send_fn,now_fn=None,persist_fn=None):
     except Exception as exc:
         state["rank10_shadow_last_error"] = type(exc).__name__
         checkpoint()
+    try:
+        from novina_live_678 import tick as novina_tick
+        count += novina_tick(state, send_fn, now_fn, checkpoint)
+    except Exception as exc:
+        state["novina_live_last_error"] = type(exc).__name__
+        checkpoint()
     return count
 
 
