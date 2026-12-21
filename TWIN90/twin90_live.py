@@ -24,6 +24,7 @@ from twin90_ambata_guida import (prepare as guida_prepare, reconcile as guida_re
 from twin90_specialists import prepare as specialist_prepare, reconcile as specialist_reconcile, describe as specialist_describe
 from twin90_gemello_v2 import prepare as gemello_prepare, reconcile as gemello_reconcile, describe as gemello_describe
 import twin90_gemello_v4 as v4
+import twin90_v3_extra4 as extra4
 from twin90_gemello_v3 import prepare as gemello_v3_prepare, reconcile as gemello_v3_reconcile, update_after_actual as gemello_v3_learn, describe as gemello_v3_describe
 
 ROME = ZoneInfo("Europe/Rome")
@@ -190,6 +191,7 @@ def ingest(state,rows,model,stamp=None):
             v4.prepare(state,now=now)
         except Exception as exc:
             state['gemello_v4_last_error']=type(exc).__name__
+        extra4.observe(state, preview=preview)
         evolutivo_prepare(state,now=now)
         return {"status":"BOOTSTRAP","latest":state["latest"],"new_draws":0,
                 "advance_checked":0,"next_preview":preview,"history_count":len(state["history"])}
@@ -232,6 +234,7 @@ def ingest(state,rows,model,stamp=None):
                 notification["gemello_v4_report"]=report4
         except Exception as exc:
             state["gemello_v4_last_error"]=type(exc).__name__
+        extra4.observe(state, notification=notification)
         evolutivo_notes=evolutivo_reconcile(state,actual)
         if evolutivo_notes:
             notification["ritardatari_evolutivo_results"]=evolutivo_notes
@@ -271,6 +274,7 @@ def ingest(state,rows,model,stamp=None):
         v4.prepare(state,now=now)
     except Exception as exc:
         state['gemello_v4_last_error']=type(exc).__name__
+    extra4.observe(state, preview=preview)
     evolutivo_prepare(state,now=now)
     # Digest old messages after long outages. Keep the newest preview intact.
     pending=state.get("pending_notifications",[])
@@ -317,6 +321,9 @@ def main():
         recovery={"status":"ERROR","error":type(exc).__name__}
     result=ingest(state,real,model)
     result["history_recovery"]=recovery
+    lab = state.get(extra4.ROOT)
+    if isinstance(lab, dict):
+        result[extra4.ROOT] = {k: lab.get(k) for k in ("started_at", "last_closed", "skipped", "groups")}
     try:
         from dna_master_archive import collect as collect_dna_history
         dna_rows,archive_report=collect_dna_history(state,real)

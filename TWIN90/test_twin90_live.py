@@ -1,5 +1,7 @@
 """TWIN90 LIVE: integrity, no retrospective evaluation, idempotency and causality."""
+import json
 import unittest
+from twin90_v3_extra4 import ROOT as EXTRA4
 from datetime import datetime
 import numpy as np
 from twin90_live import empty,check,parse_page,ingest,generate_virtual,compare
@@ -196,6 +198,115 @@ class DnaMasterTests(unittest.TestCase):
         result,report=collect({"history":feed},feed,fetch=lambda url:bad,seed_rows=[])
         self.assertEqual(report["verified_rows"],575)
         self.assertEqual(report["missing"],["2027-01-01#288"])
+
+
+class Extra4ShadowTests(unittest.TestCase):
+    key = "2026-11-28#081"
+    early = datetime(2026, 11, 28, 6, 42, tzinfo=ROME)
+    late = datetime(2026, 11, 28, 6, 44, 30, tzinfo=ROME)
+
+    def setUp(self):
+        from test_twin90_gemello_v3 import fixture
+        self.history = fixture()["history"]
+        self.history[-1] = dict(example(1), day="2026-11-28", draw=80, time="06:40")
+        base = list(range(1, 8)) + [21] + list(range(36, 48))
+        self.actual = dict(day="2026-11-28", draw=81, time="06:45", base=base,
+                           oro1=1, oro2=2, extra=list(range(48, 63)))
+
+    def start(self, number):
+        from unittest.mock import patch
+        state = empty()
+        # Last real Extra is 21..35. The V3 preview will score exactly eight.
+        picks = list(range(1, 21 - number)) + list(range(21, 21 + number))
+        with patch("twin90_gemello_v3.generate", return_value=picks):
+            ingest(state, self.history, model(), stamp="2026-11-28T06:41:00+01:00")
+        self.assertEqual(state["gemello_v3"]["forecasts"][self.key]["base"], picks)
+        return state
+
+    def acknowledge(self, state, v3_time, control_time):
+        import twin90_gemello_v3 as v3
+        if control_time:
+            confirm_sent(state, self.key, when=control_time)
+        if v3_time:
+            v3.confirm_sent(state, self.key, when=v3_time)
+
+    def finish(self, state):
+        return ingest(state, [self.actual], model(), stamp="2026-11-28T06:46:00+01:00")
+
+    def test_threshold_uses_previous_extra_and_original_control(self):
+        for number in (3, 4, 5):
+            with self.subTest(number=number):
+                state = self.start(number)
+                frozen = state[EXTRA4]["pending"]
+                self.assertEqual(frozen["from_extra"], list(range(21, 21 + number)))
+                group = "extra_4_plus" if number >= 4 else "extra_0_3"
+                self.assertEqual(frozen["group"], group)
+                self.assertEqual(state[EXTRA4]["groups"]["all"]["checked"], 0)
+                self.acknowledge(state, self.early, self.early)
+                # A restart must retain the classification and score it once.
+                state = json.loads(json.dumps(state))
+                self.finish(state)
+                self.finish(state)
+                lab = state[EXTRA4]
+                both = lab["groups"]["all"]
+                self.assertEqual(both, lab["groups"][group])
+                self.assertEqual((both["checked"], both["v3_sum"], both["v3_eight_plus"]), (1, 8, 1))
+                self.assertEqual(both["uniform_sum"], state["advance_stats"]["UNIFORM"]["base_sum"])
+                self.assertEqual(both["both_eight_plus"], int(both["uniform_sum"] >= 8))
+                self.assertEqual(lab["recent"][0]["extra_in_next_base"], [21])
+                self.assertEqual(lab["pending"]["key"], "2026-11-28#082")
+
+    def test_unconfirmed_or_late_is_neither_a_hit_nor_a_loss(self):
+        for times in ((None, self.early), (self.early, None), (self.late, self.early),
+                      (self.early, self.late)):
+            with self.subTest(times=times):
+                state = self.start(4)
+                self.acknowledge(state, *times)
+                self.finish(state)
+                self.assertEqual(state[EXTRA4]["groups"]["all"]["checked"], 0)
+                self.assertEqual(state[EXTRA4]["skipped"], 1)
+
+    def test_skip_missing_target_and_do_not_reconstruct_existing_previews(self):
+        state = self.start(4)
+        self.acknowledge(state, self.early, self.early)
+        ingest(state, [dict(self.actual, draw=82, time="06:50")], model(),
+               stamp="2026-11-28T06:51:00+01:00")
+        self.assertEqual(state[EXTRA4]["skipped"], 1)
+        self.assertFalse(state[EXTRA4]["recent"])
+        state = self.start(4)
+        self.acknowledge(state, self.early, self.early)
+        del state[EXTRA4]
+        self.finish(state)
+        self.assertEqual(state["gemello_v3"]["checked"], 1)
+        self.assertEqual(state[EXTRA4]["first_key"], "2026-11-28#082")
+        self.assertEqual(state[EXTRA4]["groups"]["all"]["checked"], 0)
+
+    def test_reject_changed_control_or_mismatched_source(self):
+        for field in ("base", "source_key"):
+            state = self.start(4)
+            self.acknowledge(state, self.early, self.early)
+            record = state["advance_forecasts"][self.key]
+            if field == "base":
+                record["simulations"]["UNIFORM"]["base"].reverse()
+            else:
+                record[field] = "2026-11-28#079"
+            self.finish(state)
+            self.assertEqual(state[EXTRA4]["groups"]["all"]["checked"], 0)
+            self.assertEqual(state["gemello_v3"]["checked"], 1)
+
+    def test_real_v3_and_notifications_are_identical_without_observer(self):
+        from unittest.mock import patch
+        def run():
+            state = empty()
+            ingest(state, self.history, model(), stamp="2026-11-28T06:41:00+01:00")
+            self.acknowledge(state, self.early, self.early)
+            self.finish(state)
+            return state
+        with patch("twin90_live.extra4.observe"):
+            baseline = run()
+        observed = run()
+        self.assertEqual(observed.pop(EXTRA4)["groups"]["all"]["checked"], 1)
+        self.assertEqual(observed, baseline)
 
 
 if __name__=="__main__":unittest.main()
