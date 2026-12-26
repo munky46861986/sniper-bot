@@ -309,4 +309,84 @@ class Extra4ShadowTests(unittest.TestCase):
         self.assertEqual(observed, baseline)
 
 
+    def test_exact_cohorts_and_matched_reference(self):
+        for number in (0, 3, 4, 5, 6, 7, 8, 15):
+            with self.subTest(number=number):
+                state = self.start(number)
+                new = state[EXTRA4]["exact_study"]
+                self.assertEqual(new["first_key"], self.key)
+                self.assertTrue(all(g["checked"] == 0 for g in new["groups"].values()))
+                self.acknowledge(state, self.early, self.early)
+                # Preserve the frozen classification across a process restart.
+                state = json.loads(json.dumps(state))
+                self.finish(state)
+                self.finish(state)
+                lab = state[EXTRA4]
+                exp = lab["exact_study"]
+                ref = lab["groups"]["all"]
+                self.assertEqual(exp["last_closed"], self.key)
+                self.assertEqual(exp["groups"]["all"], ref)
+                for name, g in exp["groups"].items():
+                    eligible = name == "all" or (name == "extra_4_plus" and number >= 4) or name == f"exact_{number}"
+                    self.assertEqual(g, ref if eligible else dict.fromkeys(ref, 0))
+
+    def test_exact_upgrade_preserves_legacy_totals_and_excludes_old_pending(self):
+        state = self.start(4)
+        legacy = state[EXTRA4]
+        del legacy["exact_study"]  # Simulate the version already deployed.
+        for group in ("all", "extra_4_plus"):
+            legacy["groups"][group].update(checked=20, v3_sum=80, uniform_sum=81,
+                                            v3_eight_plus=3, uniform_eight_plus=2)
+        self.acknowledge(state, self.early, self.early)
+        state = json.loads(json.dumps(state))
+        self.finish(state)
+        lab = state[EXTRA4]
+        self.assertEqual(lab["groups"]["all"]["checked"], 21)
+        self.assertEqual(lab["groups"]["extra_4_plus"]["v3_eight_plus"], 4)
+        exp = lab["exact_study"]
+        self.assertEqual(exp["first_key"], "2026-11-28#082")
+        self.assertTrue(all(g["checked"] == 0 for g in exp["groups"].values()))
+        self.assertEqual(exp["skipped"], 0)
+
+    def test_exact_invalid_or_missing_pair_is_skipped(self):
+        for status in ("late", "missing"):
+            with self.subTest(status=status):
+                state = self.start(7)
+                if status == "late":
+                    self.acknowledge(state, self.late, self.early)
+                    self.finish(state)
+                else:
+                    self.acknowledge(state, self.early, self.early)
+                    ingest(state, [dict(self.actual, draw=82, time="06:50")], model(),
+                           stamp="2026-11-28T06:51:00+01:00")
+                exp = state[EXTRA4]["exact_study"]
+                self.assertEqual(exp["skipped"], 1)
+                self.assertTrue(all(g["checked"] == 0 for g in exp["groups"].values()))
+
+    def test_exact_observer_does_not_change_legacy_state(self):
+        from unittest.mock import patch
+        def run():
+            state = empty()
+            ingest(state, self.history, model(), stamp="2026-11-28T06:41:00+01:00")
+            self.acknowledge(state, self.early, self.early)
+            self.finish(state)
+            return state
+        with patch("twin90_v3_extra4._observe_exact"):
+            previous_version = run()
+        current = run()
+        current[EXTRA4].pop("exact_study")
+        self.assertEqual(current, previous_version)
+
+    def test_exact_failure_cannot_stop_legacy_scoring(self):
+        from unittest.mock import patch
+        state = self.start(4)
+        self.acknowledge(state, self.early, self.early)
+        with patch("twin90_v3_extra4._exact_close", side_effect=ValueError("test")):
+            self.finish(state)
+        lab = state[EXTRA4]
+        self.assertEqual(lab["exact_last_error"], "ValueError")
+        self.assertEqual(lab["groups"]["all"]["checked"], 1)
+        self.assertEqual(state["gemello_v3"]["checked"], 1)
+
+
 if __name__=="__main__":unittest.main()

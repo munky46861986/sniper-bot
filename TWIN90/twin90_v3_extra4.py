@@ -3,7 +3,8 @@
 Classify the *unaltered* V3 preview by its overlap with the preceding real
 Extra. Count a draw only after both V3 and UNIFORM passed their own checks.
 No archive replay. One outstanding next draw, bounded audit trail, lifetime
-paired totals for all draws and both complementary groups.
+paired totals for all draws and both complementary groups. The exact-overlap
+study starts at its first new queued preview and never backfills old results.
 """
 from datetime import timedelta
 
@@ -13,12 +14,54 @@ ROOT = "gemello_v3_extra4_shadow"
 THRESHOLD = 4
 HIT_TARGET = 8
 HISTORY_LIMIT = 288
+EXACT_STUDY = "exact_study"
+EXACT_THRESHOLDS = (4, 5, 7)
 
 
 def _counts():
     return dict(checked=0, v3_sum=0, uniform_sum=0, v3_eight_plus=0,
                 uniform_eight_plus=0, both_eight_plus=0, extra_selected=0,
                 extra_in_next_base=0)
+
+
+def _exact_begin(lab, pending):
+    """Start a separate, forward-only cohort study; retain all legacy totals."""
+    if EXACT_STUDY not in lab:
+        names = ("all", "extra_4_plus", *(f"exact_{n}" for n in EXACT_THRESHOLDS))
+        lab[EXACT_STUDY] = dict(version=1, first_key=pending["key"],
+                                started_at=pending["created_at"], last_closed=None,
+                                skipped=0, groups={name: _counts() for name in names})
+
+
+def _exact_close(lab, snapshot, inc=None):
+    """Count the same confirmed pair in the reference and exact cohorts."""
+    study = lab.get(EXACT_STUDY)
+    key = snapshot["key"]
+    if not study or study["version"] != 1 or key < study["first_key"]:
+        return
+    if key <= (study.get("last_closed") or ""):
+        return
+    if inc is None:
+        study.update(last_closed=key, skipped=study["skipped"] + 1)
+        return
+    count = len(snapshot["from_extra"])
+    names = ["all"]
+    if count >= THRESHOLD:
+        names.append("extra_4_plus")
+    if count in EXACT_THRESHOLDS:
+        names.append(f"exact_{count}")
+    groups = study["groups"].copy()
+    for name in names:
+        groups[name] = {k: groups[name][k] + delta for k, delta in inc.items()}
+    study.update(groups=groups, last_closed=key)
+
+
+def _observe_exact(lab, fn, *args):
+    # A problem in the new counters must not interrupt the original study.
+    try:
+        fn(lab, *args)
+    except Exception as exc:
+        lab["exact_last_error"] = type(exc).__name__
 
 
 def _records(state, key):
@@ -66,8 +109,10 @@ def _capture(state, key):
         # A missing target must never be scored against a later draw.
         lab["skipped"] += 1
         lab["last_closed"] = old["key"]
+        _observe_exact(lab, _exact_close, old)
     lab["pending"] = pending
     state[ROOT] = lab
+    _observe_exact(lab, _exact_begin, pending)
 
 
 def _confirmed(state, item, snapshot):
@@ -100,6 +145,7 @@ def _settle(state, item):
         return
     if not _confirmed(state, item, snapshot):
         lab.update(pending=None, last_closed=snapshot["key"], skipped=lab["skipped"] + 1)
+        _observe_exact(lab, _exact_close, snapshot)
         return
     actual = item["actual"]
     drawn = set(actual["base"])
@@ -119,6 +165,7 @@ def _settle(state, item):
         groups[name] = {k: groups[name][k] + delta for k, delta in inc.items()}
     lab.update(groups=groups, pending=None, last_closed=snapshot["key"],
                recent=(lab["recent"] + [event])[-HISTORY_LIMIT:])
+    _observe_exact(lab, _exact_close, snapshot, inc)
 
 
 def observe(state, *, preview=None, notification=None):
