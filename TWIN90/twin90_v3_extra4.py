@@ -4,7 +4,8 @@ Classify the *unaltered* V3 preview by its overlap with the preceding real
 Extra. Count a draw only after both V3 and UNIFORM passed their own checks.
 No archive replay. One outstanding next draw, bounded audit trail, lifetime
 paired totals for all draws and both complementary groups. The exact-overlap
-study starts at its first new queued preview and never backfills old results.
+study and the combined-cohort study each start at their first new queued
+preview and never backfill old results.
 """
 from datetime import timedelta
 
@@ -16,6 +17,8 @@ HIT_TARGET = 8
 HISTORY_LIMIT = 288
 EXACT_STUDY = "exact_study"
 EXACT_THRESHOLDS = (4, 5, 7)
+COMBINED_STUDY = "combined_study"
+COMBINED_COHORTS = {"combined_4_5": (4, 5), "combined_4_5_7": (4, 5, 7)}
 
 
 def _counts():
@@ -64,6 +67,45 @@ def _observe_exact(lab, fn, *args):
         lab["exact_last_error"] = type(exc).__name__
 
 
+def _combined_begin(lab, pending):
+    """Start independent prospective counters without touching previous studies."""
+    if COMBINED_STUDY not in lab:
+        names = ("all", "extra_4_plus", *COMBINED_COHORTS)
+        lab[COMBINED_STUDY] = dict(version=1, first_key=pending["key"],
+                                   started_at=pending["created_at"], last_closed=None,
+                                   skipped=0, groups={name: _counts() for name in names})
+
+
+def _combined_close(lab, snapshot, inc=None):
+    """Each frozen V3/UNIFORM pair contributes at most once to each union."""
+    study = lab.get(COMBINED_STUDY)
+    key = snapshot["key"]
+    if not study or study["version"] != 1 or key < study["first_key"]:
+        return
+    if key <= (study.get("last_closed") or ""):
+        return
+    if inc is None:
+        study.update(last_closed=key, skipped=study["skipped"] + 1)
+        return
+    count = len(snapshot["from_extra"])
+    names = ["all"]
+    if count >= THRESHOLD:
+        names.append("extra_4_plus")
+    names.extend(name for name, members in COMBINED_COHORTS.items() if count in members)
+    groups = study["groups"].copy()
+    for name in names:
+        groups[name] = {k: groups[name][k] + delta for k, delta in inc.items()}
+    study.update(groups=groups, last_closed=key)
+
+
+def _observe_combined(lab, fn, *args):
+    try:
+        fn(lab, *args)
+    except Exception as exc:
+        # Keep the original and exact-overlap experiments independent.
+        lab["combined_last_error"] = type(exc).__name__
+
+
 def _records(state, key):
     v3 = state.get("gemello_v3", {}).get("forecasts", {}).get(key)
     control = state.get("advance_forecasts", {}).get(key)
@@ -110,9 +152,11 @@ def _capture(state, key):
         lab["skipped"] += 1
         lab["last_closed"] = old["key"]
         _observe_exact(lab, _exact_close, old)
+        _observe_combined(lab, _combined_close, old)
     lab["pending"] = pending
     state[ROOT] = lab
     _observe_exact(lab, _exact_begin, pending)
+    _observe_combined(lab, _combined_begin, pending)
 
 
 def _confirmed(state, item, snapshot):
@@ -146,6 +190,7 @@ def _settle(state, item):
     if not _confirmed(state, item, snapshot):
         lab.update(pending=None, last_closed=snapshot["key"], skipped=lab["skipped"] + 1)
         _observe_exact(lab, _exact_close, snapshot)
+        _observe_combined(lab, _combined_close, snapshot)
         return
     actual = item["actual"]
     drawn = set(actual["base"])
@@ -166,6 +211,7 @@ def _settle(state, item):
     lab.update(groups=groups, pending=None, last_closed=snapshot["key"],
                recent=(lab["recent"] + [event])[-HISTORY_LIMIT:])
     _observe_exact(lab, _exact_close, snapshot, inc)
+    _observe_combined(lab, _combined_close, snapshot, inc)
 
 
 def observe(state, *, preview=None, notification=None):

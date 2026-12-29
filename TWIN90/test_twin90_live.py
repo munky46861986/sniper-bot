@@ -389,4 +389,88 @@ class Extra4ShadowTests(unittest.TestCase):
         self.assertEqual(state["gemello_v3"]["checked"], 1)
 
 
+    def test_combined_cohorts_and_matched_reference(self):
+        for number in (0, 3, 4, 5, 6, 7, 8, 15):
+            with self.subTest(number=number):
+                state = self.start(number)
+                new = state[EXTRA4]["combined_study"]
+                self.assertEqual(new["first_key"], self.key)
+                self.assertTrue(all(g["checked"] == 0 for g in new["groups"].values()))
+                self.acknowledge(state, self.early, self.early)
+                state = json.loads(json.dumps(state))
+                self.finish(state)
+                self.finish(state)
+                lab = state[EXTRA4]
+                exp = lab["combined_study"]
+                ref = lab["groups"]["all"]
+                self.assertEqual(exp["last_closed"], self.key)
+                for name, g in exp["groups"].items():
+                    eligible = (name == "all" or (name == "extra_4_plus" and number >= 4)
+                                or (name == "combined_4_5" and number in (4, 5))
+                                or (name == "combined_4_5_7" and number in (4, 5, 7)))
+                    self.assertEqual(g, ref if eligible else dict.fromkeys(ref, 0))
+
+    def test_combined_upgrade_does_not_backfill_or_count_old_pending(self):
+        state = self.start(5)
+        lab = state[EXTRA4]
+        del lab["combined_study"]
+        for groups in (lab["groups"], lab["exact_study"]["groups"]):
+            for name in ("all", "extra_4_plus"):
+                groups[name].update(checked=20, v3_sum=80, uniform_sum=81,
+                                    v3_eight_plus=3, uniform_eight_plus=2)
+        lab["exact_study"]["groups"]["exact_5"].update(checked=12, v3_eight_plus=2)
+        self.acknowledge(state, self.early, self.early)
+        state = json.loads(json.dumps(state))
+        self.finish(state)
+        lab = state[EXTRA4]
+        self.assertEqual(lab["groups"]["all"]["checked"], 21)
+        self.assertEqual(lab["exact_study"]["groups"]["all"]["checked"], 21)
+        self.assertEqual(lab["exact_study"]["groups"]["exact_5"]["checked"], 13)
+        exp = lab["combined_study"]
+        self.assertEqual(exp["first_key"], "2026-11-28#082")
+        self.assertTrue(all(g["checked"] == 0 for g in exp["groups"].values()))
+        self.assertEqual(exp["skipped"], 0)
+
+    def test_combined_invalid_pair_or_gap_is_skipped(self):
+        for status in ("late", "missing"):
+            with self.subTest(status=status):
+                state = self.start(7)
+                if status == "late":
+                    self.acknowledge(state, self.late, self.early)
+                    self.finish(state)
+                else:
+                    self.acknowledge(state, self.early, self.early)
+                    ingest(state, [dict(self.actual, draw=82, time="06:50")], model(),
+                           stamp="2026-11-28T06:51:00+01:00")
+                exp = state[EXTRA4]["combined_study"]
+                self.assertEqual(exp["skipped"], 1)
+                self.assertTrue(all(g["checked"] == 0 for g in exp["groups"].values()))
+
+    def test_combined_observer_preserves_exact_and_original_state(self):
+        from unittest.mock import patch
+        def run():
+            state = empty()
+            ingest(state, self.history, model(), stamp="2026-11-28T06:41:00+01:00")
+            self.acknowledge(state, self.early, self.early)
+            self.finish(state)
+            return state
+        with patch("twin90_v3_extra4._observe_combined"):
+            previous_version = run()
+        current = run()
+        current[EXTRA4].pop("combined_study")
+        self.assertEqual(current, previous_version)
+
+    def test_combined_failure_cannot_stop_exact_and_original_scoring(self):
+        from unittest.mock import patch
+        state = self.start(4)
+        self.acknowledge(state, self.early, self.early)
+        with patch("twin90_v3_extra4._combined_close", side_effect=ValueError("test")):
+            self.finish(state)
+        lab = state[EXTRA4]
+        self.assertEqual(lab["combined_last_error"], "ValueError")
+        self.assertEqual(lab["groups"]["all"]["checked"], 1)
+        self.assertEqual(lab["exact_study"]["groups"]["exact_4"]["checked"], 1)
+        self.assertEqual(state["gemello_v3"]["checked"], 1)
+
+
 if __name__=="__main__":unittest.main()
