@@ -10,6 +10,7 @@ preview and never backfill old results.
 from datetime import timedelta
 
 from twin90_advance import MIN_LEAD_SECONDS, next_concorso, ts
+import twin90_extra_fusion as fusion
 
 ROOT = "gemello_v3_extra4_shadow"
 THRESHOLD = 4
@@ -106,6 +107,14 @@ def _observe_combined(lab, fn, *args):
         lab["combined_last_error"] = type(exc).__name__
 
 
+def _observe_fusion(lab, fn, *args):
+    try:
+        fn(lab, *args)
+    except Exception as exc:
+        # A failure in the experiment must not alter any existing method.
+        lab["fusion_last_error"] = type(exc).__name__
+
+
 def _records(state, key):
     v3 = state.get("gemello_v3", {}).get("forecasts", {}).get(key)
     control = state.get("advance_forecasts", {}).get(key)
@@ -153,10 +162,12 @@ def _capture(state, key):
         lab["last_closed"] = old["key"]
         _observe_exact(lab, _exact_close, old)
         _observe_combined(lab, _combined_close, old)
+        _observe_fusion(lab, fusion.close, old)
     lab["pending"] = pending
     state[ROOT] = lab
     _observe_exact(lab, _exact_begin, pending)
     _observe_combined(lab, _combined_begin, pending)
+    _observe_fusion(lab, fusion.begin, state, pending)
 
 
 def _confirmed(state, item, snapshot):
@@ -191,6 +202,7 @@ def _settle(state, item):
         lab.update(pending=None, last_closed=snapshot["key"], skipped=lab["skipped"] + 1)
         _observe_exact(lab, _exact_close, snapshot)
         _observe_combined(lab, _combined_close, snapshot)
+        _observe_fusion(lab, fusion.close, snapshot)
         return
     actual = item["actual"]
     drawn = set(actual["base"])
@@ -212,6 +224,7 @@ def _settle(state, item):
                recent=(lab["recent"] + [event])[-HISTORY_LIMIT:])
     _observe_exact(lab, _exact_close, snapshot, inc)
     _observe_combined(lab, _combined_close, snapshot, inc)
+    _observe_fusion(lab, fusion.close, snapshot, actual, inc)
 
 
 def observe(state, *, preview=None, notification=None):

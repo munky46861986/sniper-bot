@@ -473,4 +473,111 @@ class Extra4ShadowTests(unittest.TestCase):
         self.assertEqual(state["gemello_v3"]["checked"], 1)
 
 
+    def start_fusion(self):
+        state = empty()
+        ingest(state, self.history, model(), stamp="2026-11-28T06:41:00+01:00")
+        return state
+
+    def test_fusion_weighted_reference(self):
+        import random
+        from collections import Counter
+        from twin90_extra_fusion import fuse
+        rng = random.Random(574)
+        counts = set()
+        for i in range(1000):
+            order = list(range(1, 91))
+            rng.shuffle(order)
+            extra = set(rng.sample(order, 15))
+            e = [n for n in order if n in extra]
+            other = [n for n in order if n not in extra]
+            votes = [set(e[:q]+other[:20-q]) for q in (4,5,7)]
+            points, support = Counter(), Counter()
+            for vote in votes:
+                ballot = [n for n in order if n in vote]
+                points.update({n:20-j for j,n in enumerate(ballot)})
+                support.update(ballot)
+            expected = sorted(sorted(points, key=lambda n:(-points[n],-support[n],order.index(n)))[:20])
+            result = fuse(order, extra)
+            self.assertEqual(expected, result["base"])
+            self.assertEqual(len(result["base"]), 20)
+            counts.add(result["extra_count"])
+            for q in (4,5,7):
+                self.assertEqual(len(extra & set(result["proposals"][str(q)])), q)
+        self.assertEqual(counts, {4,5,6,7})
+        with self.assertRaises(ValueError):
+            fuse([1]*90, list(range(1,16)))
+
+    def test_fusion_frozen_and_counted_once(self):
+        state = self.start_fusion()
+        study = state[EXTRA4]["fusion_study"]
+        pending = study["pending"].copy()
+        self.assertEqual(study["checked"], 0)
+        self.assertEqual(pending["v3"], state["gemello_v3"]["forecasts"][self.key]["base"])
+        self.assertEqual(pending["key"], self.key)
+        self.acknowledge(state, self.early, self.early)
+        state = json.loads(json.dumps(state))
+        self.finish(state)
+        self.finish(state)
+        study = state[EXTRA4]["fusion_study"]
+        self.assertEqual(study["checked"], 1)
+        self.assertEqual(study["last_closed"], self.key)
+        self.assertEqual(study["recent"][0]["base"], pending["base"])
+        for name, nums in (("FUSION", pending["base"]), ("V3", pending["v3"]), ("UNIFORM", pending["uniform"])):
+            hits = len(set(nums) & set(self.actual["base"]))
+            self.assertEqual(study["stats"][name], dict(hits_sum=hits, six_plus=int(hits>=6),
+                                                       eight_plus=int(hits>=8), max_hits=hits))
+        self.assertEqual(sum(study["extra_counts"].values()), 1)
+        self.assertEqual(study["pending"]["key"], "2026-11-28#082")
+
+    def test_fusion_upgrade_starts_only_on_new_forecast(self):
+        state = self.start_fusion()
+        del state[EXTRA4]["fusion_study"]
+        self.acknowledge(state, self.early, self.early)
+        self.finish(state)
+        lab = state[EXTRA4]
+        self.assertEqual(lab["groups"]["all"]["checked"], 1)
+        self.assertEqual(lab["combined_study"]["groups"]["all"]["checked"], 1)
+        self.assertEqual(lab["fusion_study"]["first_key"], "2026-11-28#082")
+        self.assertEqual(lab["fusion_study"]["checked"], 0)
+
+    def test_fusion_unconfirmed_or_missing_skips(self):
+        for mode in ("late", "missing", "unconfirmed"):
+            state = self.start_fusion()
+            if mode == "missing":
+                self.acknowledge(state, self.early, self.early)
+                ingest(state, [dict(self.actual, draw=82, time="06:50")], model(),
+                       stamp="2026-11-28T06:51:00+01:00")
+            else:
+                self.acknowledge(state, self.late if mode == "late" else None, self.early)
+                self.finish(state)
+            study = state[EXTRA4]["fusion_study"]
+            self.assertEqual(study["checked"], 0)
+            self.assertEqual(study["skipped"], 1)
+
+    def test_fusion_no_changes_to_existing_state(self):
+        from unittest.mock import patch
+        def run():
+            state = self.start_fusion()
+            self.acknowledge(state, self.early, self.early)
+            self.finish(state)
+            return state
+        with patch("twin90_v3_extra4._observe_fusion"):
+            before = run()
+        after = run()
+        after[EXTRA4].pop("fusion_study")
+        self.assertEqual(after, before)
+
+    def test_fusion_failure_isolated(self):
+        from unittest.mock import patch
+        state = self.start_fusion()
+        self.acknowledge(state, self.early, self.early)
+        with patch("twin90_extra_fusion.close", side_effect=ValueError("test")):
+            self.finish(state)
+        self.assertEqual(state[EXTRA4]["fusion_last_error"], "ValueError")
+        self.assertEqual(state[EXTRA4]["groups"]["all"]["checked"], 1)
+        self.assertEqual(state["gemello_v3"]["checked"], 1)
+
+
+
+
 if __name__=="__main__":unittest.main()

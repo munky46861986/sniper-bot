@@ -143,8 +143,8 @@ def features(history, m=None):
             output[name] = [_bucket(x, cuts) for x in totals[mode, w]]
     return output
 
-def generate(history, state=None, m=None):
-    """Rank 20 distinct Base numbers, adapting only to previously observed draws."""
+def rank_all(history, state=None, m=None):
+    """Rank all 90 numbers using only previously observed draws."""
     m = m or model()
     feat = features(history, m)
     if feat is None:
@@ -171,7 +171,13 @@ def generate(history, state=None, m=None):
     num = m["per_number"]
     for idx in range(90):
         scores[idx] += .12*((num["hits"][idx]+3000*P)/(num["n"]+3000)-P)
-    return sorted(sorted(range(1, 91), key=lambda n: (-scores[n-1], n))[:20])
+    return sorted(range(1, 91), key=lambda n: (-scores[n-1], n))
+
+
+def generate(history, state=None, m=None):
+    """Preserve the original V3 selection of the top 20 ranked numbers."""
+    ranking = rank_all(history, state, m)
+    return sorted(ranking[:20]) if ranking is not None else None
 
 def _valid_forecast(rec, key):
     if not rec or rec.get("key") != key or not rec.get("sent_at"):
