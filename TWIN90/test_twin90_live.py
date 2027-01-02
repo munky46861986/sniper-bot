@@ -580,4 +580,116 @@ class Extra4ShadowTests(unittest.TestCase):
 
 
 
+    def test_superambo_extra_pairs(self):
+        from twin90_superambo_extra import select_pairs
+        order = list(range(1,91))
+        extra = set(range(21,36))
+        a = select_pairs(order, extra, self.key)
+        self.assertEqual(a, select_pairs(order, extra, self.key))
+        for pair in a.values():
+            self.assertEqual(len(set(pair)), 2)
+            self.assertTrue(set(pair) <= set(order))
+        self.assertEqual(set(a["A_EXTRA"]) & extra, set(a["A_EXTRA"]))
+        self.assertEqual(len(set(a["B_MIXED"]) & extra), 1)
+        self.assertEqual(a["C_V3"], [1,2])
+        self.assertGreater(len({tuple(select_pairs(order, extra, str(i))["D_RANDOM"])
+                               for i in range(100)}), 80)
+
+    def test_superambo_extra_prospective_h1_h5(self):
+        from datetime import timedelta
+        from twin90_advance import ts
+        import twin90_gemello_v3 as v3
+        from twin90_superambo_extra import METHODS
+        from test_twin90_gemello_v3 import row
+        state = self.start_fusion()
+        lab = state[EXTRA4]["superambo_extra_study"]
+        first = json.loads(json.dumps(lab["active"][0]))
+        self.assertEqual(lab["h1_checked"], 0)
+        self.assertEqual(lab["h5_checked"], 0)
+        expected = {}
+        for step in range(1,6):
+            key = f"2026-11-28#{80+step:03d}"
+            due = ts(state[EXTRA4]["pending"]["due_at"])
+            confirm_sent(state, key, when=due-timedelta(minutes=2))
+            v3.confirm_sent(state, key, when=due-timedelta(minutes=2))
+            actual = row("2026-11-28", 80+step)
+            for m in METHODS:
+                if set(first["pairs"][m]) <= set(actual["base"]):
+                    expected.setdefault(m,step)
+            state = json.loads(json.dumps(state))
+            ingest(state,[actual],model(),stamp=(due+timedelta(minutes=1)).isoformat())
+            ingest(state,[actual],model(),stamp=(due+timedelta(minutes=1)).isoformat())
+            lab = state[EXTRA4]["superambo_extra_study"]
+            self.assertEqual(lab["h1_checked"], step)
+            self.assertEqual(lab["h5_checked"], int(step==5))
+            self.assertEqual(lab["h5_skipped"],0)
+        self.assertEqual(lab["recent_h5"][0]["pairs"],first["pairs"])
+        self.assertEqual(lab["recent_h5"][0]["first_hit"],{m:expected.get(m) for m in METHODS})
+        self.assertEqual(lab["h5_wins"],{m:int(m in expected) for m in METHODS})
+        self.assertEqual(lab["recent_h1"][0]["wins"],{m:int(expected.get(m)==1) for m in METHODS})
+        self.assertEqual(len(lab["active"]),5)
+
+    def test_superambo_extra_skip_late_and_gap(self):
+        for mode in ("late","gap"):
+            state = self.start_fusion()
+            if mode == "late":
+                self.acknowledge(state,self.late,self.early)
+                self.finish(state)
+            else:
+                self.acknowledge(state,self.early,self.early)
+                ingest(state,[dict(self.actual,draw=82,time="06:50")],model(),
+                       stamp="2026-11-28T06:51:00+01:00")
+            s = state[EXTRA4]["superambo_extra_study"]
+            self.assertEqual((s["h1_checked"],s["h5_checked"],s["h1_skipped"],s["h5_skipped"]),
+                             (0,0,1,1))
+            self.assertFalse(any(s["h1_wins"].values()))
+
+    def test_superambo_extra_h5_gap_after_good_h1(self):
+        from datetime import timedelta
+        from twin90_advance import ts
+        import twin90_gemello_v3 as v3
+        from test_twin90_gemello_v3 import row
+        state = self.start_fusion()
+        self.acknowledge(state,self.early,self.early)
+        self.finish(state)
+        # Second result is unconfirmed: H1 first result stays valid, H5 doesn't.
+        due = ts(state[EXTRA4]["pending"]["due_at"])
+        ingest(state,[row("2026-11-28",82)],model(),stamp=(due+timedelta(minutes=1)).isoformat())
+        study = state[EXTRA4]["superambo_extra_study"]
+        self.assertEqual((study["h1_checked"],study["h1_skipped"],study["h5_checked"],study["h5_skipped"]),
+                         (1,1,0,2))
+
+    def test_superambo_extra_upgrade_preserves_everything(self):
+        from unittest.mock import patch
+        def run():
+            state = self.start_fusion()
+            self.acknowledge(state,self.early,self.early)
+            self.finish(state)
+            return state
+        with patch("twin90_v3_extra4._observe_ambo_extra"):
+            previous = run()
+        current = run()
+        current[EXTRA4].pop("superambo_extra_study")
+        self.assertEqual(current,previous)
+        state = self.start_fusion()
+        del state[EXTRA4]["superambo_extra_study"]
+        self.acknowledge(state,self.early,self.early)
+        self.finish(state)
+        study = state[EXTRA4]["superambo_extra_study"]
+        self.assertEqual(study["first_key"],"2026-11-28#082")
+        self.assertEqual(study["h1_checked"],0)
+
+    def test_superambo_extra_failure_isolated(self):
+        from unittest.mock import patch
+        state = self.start_fusion()
+        self.acknowledge(state,self.early,self.early)
+        with patch("twin90_superambo_extra.close",side_effect=ValueError("test")):
+            self.finish(state)
+        lab = state[EXTRA4]
+        self.assertEqual(lab["superambo_extra_last_error"],"ValueError")
+        self.assertEqual(lab["fusion_study"]["checked"],1)
+        self.assertEqual(lab["groups"]["all"]["checked"],1)
+
+
+
 if __name__=="__main__":unittest.main()

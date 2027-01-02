@@ -11,6 +11,7 @@ from datetime import timedelta
 
 from twin90_advance import MIN_LEAD_SECONDS, next_concorso, ts
 import twin90_extra_fusion as fusion
+import twin90_superambo_extra as ambo_extra
 
 ROOT = "gemello_v3_extra4_shadow"
 THRESHOLD = 4
@@ -115,6 +116,13 @@ def _observe_fusion(lab, fn, *args):
         lab["fusion_last_error"] = type(exc).__name__
 
 
+def _observe_ambo_extra(lab, fn, *args):
+    try:
+        fn(lab, *args)
+    except Exception as exc:
+        lab["superambo_extra_last_error"] = type(exc).__name__
+
+
 def _records(state, key):
     v3 = state.get("gemello_v3", {}).get("forecasts", {}).get(key)
     control = state.get("advance_forecasts", {}).get(key)
@@ -163,11 +171,13 @@ def _capture(state, key):
         _observe_exact(lab, _exact_close, old)
         _observe_combined(lab, _combined_close, old)
         _observe_fusion(lab, fusion.close, old)
+        _observe_ambo_extra(lab, ambo_extra.close, old)
     lab["pending"] = pending
     state[ROOT] = lab
     _observe_exact(lab, _exact_begin, pending)
     _observe_combined(lab, _combined_begin, pending)
     _observe_fusion(lab, fusion.begin, state, pending)
+    _observe_ambo_extra(lab, ambo_extra.begin, state, pending)
 
 
 def _confirmed(state, item, snapshot):
@@ -203,6 +213,7 @@ def _settle(state, item):
         _observe_exact(lab, _exact_close, snapshot)
         _observe_combined(lab, _combined_close, snapshot)
         _observe_fusion(lab, fusion.close, snapshot)
+        _observe_ambo_extra(lab, ambo_extra.close, snapshot)
         return
     actual = item["actual"]
     drawn = set(actual["base"])
@@ -225,6 +236,7 @@ def _settle(state, item):
     _observe_exact(lab, _exact_close, snapshot, inc)
     _observe_combined(lab, _combined_close, snapshot, inc)
     _observe_fusion(lab, fusion.close, snapshot, actual, inc)
+    _observe_ambo_extra(lab, ambo_extra.close, snapshot, actual)
 
 
 def observe(state, *, preview=None, notification=None):
